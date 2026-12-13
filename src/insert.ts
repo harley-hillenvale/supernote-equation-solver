@@ -3,221 +3,192 @@ import {
   PluginCommAPI,
   PluginFileAPI,
   PluginNoteAPI,
-  type Rect,
+  type Point,
 } from 'sn-plugin-lib';
-import {writeText} from './handwriting';
+import type {Answer} from './answer';
 import {unwrap, type LassoCapture} from './lasso';
-import {nativeRecognizer, pluginDir} from './recognizer';
+import {drawLines, drawMath, type Drawing} from './mathLayout';
 
 const PRESSURE = 2000; // Of 4096.
-const MIN_HEIGHT = 40;
-const MAX_HEIGHT = 120;
-const LASSO_REMOVE = 2;
-const TOLERANCE = 3;
+const MIN_DIGIT = 30;
+const MAX_DIGIT = 150;
+const CHECKS = 4;
+const CHECK_INTERVAL_MS = 300;
 
-/** Where an answer goes: its top left corner and the height of its digits, in page pixels. */
-export interface Spot {
-  left: number;
-  top: number;
-  height: number;
-}
+/** The answer as pen strokes in page pixels: after the equation or below it. */
+export function placeAnswer(
+  answer: Answer,
+  {strokes, pageSize}: Pick<LassoCapture, 'strokes' | 'pageSize'>,
+): Point[][] {
+  const bounds = boundsOf(strokes);
+  const digit = digitHeight(strokes);
+  const margin = digit / 2;
 
-/** Picks spots for a number of lines below the selection, or above it if there is no room. */
-export function findSpots(
-  {rect, pageSize}: Pick<LassoCapture, 'rect' | 'pageSize'>,
-  lines: number,
-): Spot[] {
-  const height = Math.round(
-    Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, (rect.bottom - rect.top) * 0.5)),
+  if (answer.continues) {
+    const drawing = drawMath(answer.lines[0], digit);
+    const left = bounds.right + margin;
+    if (left + drawing.width + margin <= pageSize.width) {
+      const middle = (bounds.top + bounds.bottom) / 2;
+      const top = clamp(
+        middle - drawing.middle,
+        0,
+        pageSize.height - drawing.height,
+      );
+      return moveTo(drawing, left, top);
+    }
+  }
+
+  let drawing = drawMath(answer.lines.join('\\text{ or }'), digit);
+  if (bounds.left + drawing.width + margin > pageSize.width) {
+    drawing = drawLines(answer.lines, digit);
+  }
+  // Still too wide or too tall: make it smaller.
+  const fit = Math.min(
+    1,
+    (pageSize.width - 2 * margin) / drawing.width,
+    (pageSize.height - 2 * margin) / drawing.height,
   );
-  const lineHeight = height * 2;
-  const total = lines * lineHeight;
-  const fitsBelow = rect.bottom + height + total <= pageSize.height;
-  const first = fitsBelow
-    ? rect.bottom + height
-    : Math.max(0, rect.top - total);
-  return Array.from({length: lines}, (_, i) => ({
-    left: Math.round(rect.left),
-    top: Math.round(first + i * lineHeight),
-    height,
-  }));
+  if (fit < 1) {
+    drawing = drawLines(answer.lines, digit * fit);
+  }
+  const left = clamp(
+    bounds.left,
+    margin,
+    pageSize.width - margin - drawing.width,
+  );
+  const below = bounds.bottom + digit;
+  const top =
+    below + drawing.height + margin <= pageSize.height
+      ? below
+      : Math.max(margin, bounds.top - digit - drawing.height);
+  return moveTo(drawing, left, top);
 }
 
-/** Saves the open note, so that the file functions below see its current state. */
-export async function saveNote(): Promise<void> {
-  unwrap(await PluginNoteAPI.saveCurrentNote(), 'Saving the note');
+/** Estimates how tall the user writes digits. Dashes are lower and brackets are taller. */
+export function digitHeight(strokes: Point[][]): number {
+  const heights = strokes
+    .map(stroke => {
+      const {top, bottom} = boundsOf([stroke]);
+      return bottom - top;
+    })
+    .sort((a, b) => a - b);
+  const typical = heights[Math.floor((heights.length - 1) * 0.8)];
+  return clamp(typical, MIN_DIGIT, MAX_DIGIT);
 }
 
-/** Writes the text as pen strokes, with the pen that was used for the equation. */
-export async function insertAsStrokes(
-  text: string,
-  spot: Spot,
+/** Adds strokes to the note, with the pen and on the layer of the equation. */
+export async function insertStrokes(
+  strokes: Point[][],
   target: LassoCapture,
 ): Promise<void> {
-  const written = writeText(text, spot.height);
-  // Shrink long answers to what is left of the page's width.
-  const room = target.pageSize.width - spot.left - spot.height / 2;
-  const {strokes} =
-    written.width > room
-      ? writeText(text, (spot.height * room) / written.width)
-      : written;
+  const path = unwrap(
+    await PluginCommAPI.getCurrentFilePath(),
+    'Reading the note path',
+  );
+  const page = unwrap(
+    await PluginCommAPI.getCurrentPageNum(),
+    'Reading the page number',
+  );
+  if (path !== target.notePath || page !== target.page) {
+    throw new Error(
+      'Another page is open now. Please select the equation again.',
+    );
+  }
 
-  const before = await countElements(target, Element.TYPE_STROKE);
+  // The file functions below work on the saved note.
+  unwrap(await PluginNoteAPI.saveCurrentNote(), 'Saving the note');
+  const before = await countStrokes(target);
   const elements: Element[] = [];
   try {
     for (const stroke of strokes) {
-      const points = stroke.map(p => ({
-        x: Math.round(spot.left + p.x),
-        y: Math.round(spot.top + p.y),
-      }));
-      const element = await createElement(Element.TYPE_STROKE, target);
-      elements.push(element);
-      element.thickness = target.pen.thickness;
-      element.stroke!.penType = target.pen.type;
-      element.stroke!.penColor = target.pen.color;
-      const last = points.length - 1;
-      const accepted = await Promise.all([
-        element.stroke!.points.setRange(0, last, points),
-        element.stroke!.pressures.setRange(
-          0,
-          last,
-          points.map(() => PRESSURE),
-        ),
-      ]);
-      if (accepted.includes(false)) {
-        throw new Error('Setting the points of a stroke failed');
-      }
+      elements.push(await createStroke(stroke, target));
     }
-    await insertElements(elements, target);
+    unwrap(
+      await PluginFileAPI.insertElements(
+        target.notePath,
+        target.page,
+        elements,
+      ),
+      'Writing the answer',
+    );
   } finally {
     recycle(elements);
   }
-  const added = (await countElements(target, Element.TYPE_STROKE)) - before;
-  if (added !== strokes.length) {
-    throw new Error(`Only ${added} of ${strokes.length} strokes were added`);
-  }
-}
+  unwrap(await PluginCommAPI.reloadFile(), 'Showing the answer');
 
-/** Inserts a picture of the text as a page element that has its position set. */
-export async function insertAsElement(
-  text: string,
-  spot: Spot,
-  target: LassoCapture,
-): Promise<void> {
-  const {path, rect} = await drawPicture(text, spot, 'element');
-  const before = await countElements(target, Element.TYPE_PICTURE);
-  const element = await createElement(Element.TYPE_PICTURE, target);
-  try {
-    element.picture = {picturePath: path, rect};
-    await insertElements([element], target);
-  } finally {
-    recycle([element]);
+  // Elements can be skipped without an error, and the page reads as before for a moment.
+  for (let check = 0; check < CHECKS; check++) {
+    if ((await countStrokes(target)) >= before + strokes.length) {
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, CHECK_INTERVAL_MS));
   }
-  const after = await countElements(target, Element.TYPE_PICTURE);
-  if (after !== before + 1) {
-    throw new Error('The picture was accepted but not added');
-  }
-  await checkPosition(rect, target);
-}
-
-/** Inserts a picture where the note app puts it, then moves it by its selection. */
-export async function insertAndMove(
-  text: string,
-  spot: Spot,
-  target: LassoCapture,
-): Promise<void> {
-  const {path, rect} = await drawPicture(text, spot, 'move');
-  unwrap(await PluginNoteAPI.insertImage(path), 'Inserting the image');
-
-  const selected = unwrap<Element[]>(
-    await PluginCommAPI.getLassoElements(),
-    'Reading what is selected',
+  throw new Error(
+    'The answer may be incomplete. Please look at the note before trying again.',
   );
-  const types = selected.map(e => e.type);
-  recycle(selected);
-  // Moving anything else would change the user's own writing.
-  if (types.length !== 1 || types[0] !== Element.TYPE_PICTURE) {
-    throw new Error(
-      `The new image is not selected (selected types: ${
-        types.join(', ') || 'none'
-      })`,
-    );
-  }
-  unwrap(await PluginCommAPI.resizeLassoRect(rect), 'Moving the image');
-  await PluginCommAPI.setLassoBoxState(LASSO_REMOVE);
-  await saveNote();
-  await checkPosition(rect, target);
 }
 
-async function drawPicture(text: string, spot: Spot, name: string) {
-  const path = `${await pluginDir()}/answer-${name}.png`;
-  // The text size that gives digits of this height in Android's default font.
-  const size = await nativeRecognizer().renderText(
-    text,
-    spot.height / 0.71,
-    path,
-  );
-  const rect: Rect = {
-    left: spot.left,
-    top: spot.top,
-    right: spot.left + size.width,
-    bottom: spot.top + size.height,
-  };
-  return {path, rect};
-}
-
-async function createElement(
-  type: number,
+async function createStroke(
+  stroke: Point[],
   target: LassoCapture,
 ): Promise<Element> {
+  const points = stroke.map(p => ({x: Math.round(p.x), y: Math.round(p.y)}));
   const element = unwrap<Element>(
-    await PluginCommAPI.createElement(type),
-    'Creating an element',
+    await PluginCommAPI.createElement(Element.TYPE_STROKE),
+    'Creating a stroke',
   );
   element.pageNum = target.page;
   element.layerNum = target.layer;
+  element.thickness = target.pen.thickness;
+  const data = element.stroke!;
+  data.penType = target.pen.type;
+  data.penColor = target.pen.color;
+  const last = points.length - 1;
+  const accepted = await Promise.all([
+    data.points.setRange(0, last, points),
+    data.pressures.setRange(
+      0,
+      last,
+      points.map(() => PRESSURE),
+    ),
+  ]);
+  if (accepted.includes(false)) {
+    throw new Error('Creating a stroke failed.');
+  }
   return element;
 }
 
-async function insertElements(elements: Element[], target: LassoCapture) {
-  unwrap(
-    await PluginFileAPI.insertElements(target.notePath, target.page, elements),
-    'Inserting into the page',
-  );
-}
-
-async function readPage(target: LassoCapture): Promise<Element[]> {
-  return unwrap<Element[]>(
+async function countStrokes(target: LassoCapture): Promise<number> {
+  const elements = unwrap<Element[]>(
     await PluginFileAPI.getElements(target.page, target.notePath),
     'Reading the page',
   );
-}
-
-async function countElements(target: LassoCapture, type: number) {
-  const elements = await readPage(target);
   recycle(elements);
-  return elements.filter(e => e.type === type).length;
-}
-
-/** The note app can report success without putting a picture where it was asked to. */
-async function checkPosition(wanted: Rect, target: LassoCapture) {
-  const elements = await readPage(target);
-  recycle(elements);
-  const rects = elements.flatMap(e => e.picture?.rect ?? []);
-  const sides = ['left', 'top', 'right', 'bottom'] as const;
-  if (
-    !rects.some(r => sides.every(s => Math.abs(r[s] - wanted[s]) <= TOLERANCE))
-  ) {
-    const describe = (r: Rect) => sides.map(s => Math.round(r[s])).join(' ');
-    throw new Error(
-      `Wrong position: wanted ${describe(wanted)}, page has ${
-        rects.map(describe).join(' / ') || 'no pictures'
-      }`,
-    );
-  }
+  return elements.filter(e => e.type === Element.TYPE_STROKE).length;
 }
 
 // Point data lives in a native cache until it is released.
 function recycle(elements: Element[]) {
   elements.forEach(element => PluginCommAPI.recycleElement(element.uuid));
+}
+
+function moveTo(drawing: Drawing, left: number, top: number): Point[][] {
+  return drawing.strokes.map(stroke =>
+    stroke.map(p => ({x: p.x + left, y: p.y + top})),
+  );
+}
+
+function boundsOf(strokes: Point[][]) {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const {x, y} of strokes.flat()) {
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x);
+    bottom = Math.max(bottom, y);
+  }
+  return {left, top, right, bottom};
+}
+
+function clamp(value: number, low: number, high: number): number {
+  return Math.max(low, Math.min(high, value));
 }

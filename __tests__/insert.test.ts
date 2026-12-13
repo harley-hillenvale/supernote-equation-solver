@@ -1,172 +1,167 @@
-import {NativeModules} from 'react-native';
 import {
-  type Element,
   PluginCommAPI,
   PluginFileAPI,
   PluginNoteAPI,
+  type Point,
 } from 'sn-plugin-lib';
-import {formatAnswer} from '../src/answer';
-import {writeText} from '../src/handwriting';
-import {
-  findSpots,
-  insertAndMove,
-  insertAsElement,
-  insertAsStrokes,
-} from '../src/insert';
+import {digitHeight, insertStrokes, placeAnswer} from '../src/insert';
 
 jest.mock('sn-plugin-lib', () => ({
-  Element: {TYPE_STROKE: 0, TYPE_PICTURE: 200},
-  PluginManager: {getPluginDirPath: async () => '/plugin'},
+  Element: {TYPE_STROKE: 0},
   PluginCommAPI: {
     createElement: jest.fn(),
     recycleElement: jest.fn(),
-    getLassoElements: jest.fn(),
-    resizeLassoRect: jest.fn(),
-    setLassoBoxState: jest.fn(),
+    getCurrentFilePath: jest.fn(),
+    getCurrentPageNum: jest.fn(),
+    reloadFile: jest.fn(),
   },
   PluginFileAPI: {insertElements: jest.fn(), getElements: jest.fn()},
-  PluginNoteAPI: {insertImage: jest.fn(), saveCurrentNote: jest.fn()},
+  PluginNoteAPI: {saveCurrentNote: jest.fn()},
 }));
 
 const ok = (result: unknown) => ({success: true, result} as any);
 const pageSize = {width: 1920, height: 2560};
+const line = (x1: number, y1: number, x2: number, y2: number): Point[] => [
+  {x: x1, y: y1},
+  {x: x2, y: y2},
+];
+// Like a handwritten "1-1": two digits of 60 pixels and a dash.
+const equation = [
+  line(500, 1400, 500, 1460),
+  line(540, 1430, 580, 1430),
+  line(620, 1400, 620, 1460),
+];
 const target = {
   notePath: '/n.note',
   page: 2,
   pageSize,
-  rect: {left: 540, top: 1429, right: 986, bottom: 1609},
-  strokes: [],
+  strokes: equation,
   layer: 1,
   pen: {type: 16, color: 0, thickness: 300},
 };
-const spot = {left: 540, top: 1700, height: 90};
-const moved = {left: 540, top: 1700, right: 840, bottom: 1850};
-let page: any[];
-const insertCall = () =>
-  jest.mocked(PluginFileAPI.insertElements).mock.calls[0] as [
-    string,
-    number,
-    Element[],
-  ];
+const below = {lines: ['x=4'], decimals: null, note: null, continues: false};
+const beside = {lines: ['=4'], decimals: null, note: null, continues: true};
 
-beforeEach(() => {
-  jest.clearAllMocks();
-  page = [{uuid: 'old', type: 0}];
-  NativeModules.EquationRecognizer = {
-    renderText: async () => ({width: 300, height: 150}),
+function bounds(strokes: Point[][]) {
+  const xs = strokes.flat().map(p => p.x);
+  const ys = strokes.flat().map(p => p.y);
+  return {
+    left: Math.min(...xs),
+    right: Math.max(...xs),
+    top: Math.min(...ys),
+    bottom: Math.max(...ys),
   };
-  jest.mocked(PluginCommAPI.createElement).mockImplementation(async type => {
-    const accessor = () => ({setRange: jest.fn(async () => true)});
-    return ok({
-      uuid: 'new',
-      type,
-      stroke: type === 0 ? {points: accessor(), pressures: accessor()} : null,
+}
+
+describe('placing the answer', () => {
+  test('matches the height of the handwriting', () => {
+    expect(digitHeight(equation)).toBe(60);
+    const {top, bottom} = bounds(placeAnswer(below, target));
+    expect(bottom - top).toBeCloseTo(60);
+  });
+
+  test('puts the solution of an equation below it', () => {
+    expect(bounds(placeAnswer(below, target))).toMatchObject({
+      left: 500,
+      top: 1520,
     });
   });
-  jest
-    .mocked(PluginFileAPI.getElements)
-    .mockImplementation(async () => ok([...page]));
-  jest
-    .mocked(PluginFileAPI.insertElements)
-    .mockImplementation(async (_p, _n, elements) => {
-      page.push(...elements);
+
+  test('puts it above at the bottom of the page', () => {
+    const low = equation.map(s => s.map(p => ({x: p.x, y: p.y + 1050})));
+    const placed = bounds(placeAnswer(below, {strokes: low, pageSize}));
+    expect(placed.bottom).toBeLessThan(2450);
+  });
+
+  test('continues the line of a calculation', () => {
+    const placed = bounds(placeAnswer(beside, target));
+    expect(placed.left).toBeGreaterThan(620);
+    expect(placed.top).toBeGreaterThan(1380);
+    expect(placed.bottom).toBeLessThan(1480);
+  });
+
+  test('goes below if the line is full', () => {
+    const right = equation.map(s => s.map(p => ({x: p.x + 1270, y: p.y})));
+    const placed = bounds(placeAnswer(beside, {strokes: right, pageSize}));
+    expect(placed.top).toBeGreaterThan(1460);
+    expect(placed.right).toBeLessThan(pageSize.width);
+  });
+
+  test('keeps long answers on the page', () => {
+    for (const lines of [
+      ['x=12345678901234567890123456789012345678901234567890'],
+      Array.from({length: 40}, (_, i) => `x=${i}`),
+    ]) {
+      const placed = bounds(placeAnswer({...below, lines}, target));
+      expect(placed.left).toBeGreaterThanOrEqual(0);
+      expect(placed.top).toBeGreaterThanOrEqual(0);
+      expect(placed.right).toBeLessThanOrEqual(pageSize.width);
+      expect(placed.bottom).toBeLessThanOrEqual(pageSize.height);
+    }
+  });
+});
+
+describe('writing into the note', () => {
+  let page: any[];
+  let pending: any[];
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    page = [{uuid: 'old', type: 0}];
+    pending = [];
+    const comm = jest.mocked(PluginCommAPI);
+    comm.getCurrentFilePath.mockResolvedValue(ok('/n.note'));
+    comm.getCurrentPageNum.mockResolvedValue(ok(2));
+    comm.createElement.mockImplementation(async type =>
+      ok({
+        uuid: 'new',
+        type,
+        stroke: {
+          points: {setRange: jest.fn(async () => true)},
+          pressures: {setRange: jest.fn(async () => true)},
+        },
+      }),
+    );
+    jest.mocked(PluginNoteAPI.saveCurrentNote).mockResolvedValue(ok(true));
+    jest
+      .mocked(PluginFileAPI.getElements)
+      .mockImplementation(async () => ok([...page]));
+    // As on the device: new elements only show up after the note is reloaded.
+    jest
+      .mocked(PluginFileAPI.insertElements)
+      .mockImplementation(async (_path, _page, elements) => {
+        pending = elements;
+        return ok(true);
+      });
+    comm.reloadFile.mockImplementation(async () => {
+      page.push(...pending);
       return ok(true);
     });
-  jest.mocked(PluginNoteAPI.insertImage).mockResolvedValue(ok(true));
-  jest.mocked(PluginNoteAPI.saveCurrentNote).mockResolvedValue(ok(true));
-  jest.mocked(PluginCommAPI.resizeLassoRect).mockImplementation(async rect => {
-    page.push({uuid: 'p', type: 200, picture: {rect}});
-    return ok(true);
   });
-});
 
-test('puts lines below the selection, or above it at the end of the page', () => {
-  expect(findSpots(target, 2)).toEqual([
-    {left: 540, top: 1699, height: 90},
-    {left: 540, top: 1879, height: 90},
-  ]);
-  const low = {...target.rect, top: 2300, bottom: 2480};
-  expect(findSpots({rect: low, pageSize}, 2).map(s => s.top)).toEqual([
-    1940, 2120,
-  ]);
-});
-
-test('writes strokes with the pen and on the layer of the equation', async () => {
-  await insertAsStrokes('x = 4', spot, target);
-  const [path, number, elements] = jest.mocked(PluginFileAPI.insertElements)
-    .mock.calls[0];
-  expect([path, number, elements.length]).toEqual(['/n.note', 2, 5]);
-  expect(elements[0]).toMatchObject({
-    pageNum: 2,
-    layerNum: 1,
-    thickness: 300,
-    stroke: {penType: 16, penColor: 0},
+  test('uses the pen and the layer of the equation', async () => {
+    await insertStrokes([line(1.4, 2, 3, 4)], target);
+    expect(page).toHaveLength(2);
+    expect(page[1]).toMatchObject({
+      pageNum: 2,
+      layerNum: 1,
+      thickness: 300,
+      stroke: {penType: 16, penColor: 0},
+    });
+    expect(page[1].stroke.points.setRange).toHaveBeenCalledWith(0, 1, [
+      {x: 1, y: 2},
+      {x: 3, y: 4},
+    ]);
   });
-  const [from, to, points] = jest.mocked(
-    (elements[0] as Element).stroke!.points.setRange,
-  ).mock.calls[0];
-  expect([from, to]).toEqual([0, points.length - 1]);
-  expect(points[0]).toEqual({x: 540, y: 1736});
-});
 
-test('keeps a long answer on the page', async () => {
-  await insertAsStrokes(
-    'x = 1234567890123456789012345678901234567890',
-    spot,
-    target,
-  );
-  const [, , elements] = insertCall();
-  const xs = elements.flatMap(e =>
-    jest.mocked(e.stroke!.points.setRange).mock.calls[0][2].map(p => p.x),
-  );
-  expect(Math.max(...xs)).toBeLessThan(pageSize.width);
-});
-
-test('notices elements that were silently skipped', async () => {
-  jest.mocked(PluginFileAPI.insertElements).mockResolvedValue(ok(true));
-  await expect(insertAsStrokes('x', spot, target)).rejects.toThrow(
-    'Only 0 of 2',
-  );
-  await expect(insertAsElement('x', spot, target)).rejects.toThrow('not added');
-});
-
-test('inserts a picture at its position', async () => {
-  await insertAsElement('x = 4', spot, target);
-  expect(page[1]).toMatchObject({
-    type: 200,
-    picture: {picturePath: '/plugin/answer-element.png', rect: moved},
+  test('says so if strokes were skipped', async () => {
+    jest.mocked(PluginCommAPI.reloadFile).mockResolvedValue(ok(true));
+    await expect(insertStrokes(equation, target)).rejects.toThrow('incomplete');
   });
-});
 
-test('moves the new image', async () => {
-  jest
-    .mocked(PluginCommAPI.getLassoElements)
-    .mockResolvedValue(ok([{uuid: 'p', type: 200}]));
-  await insertAndMove('x = 4', spot, target);
-  expect(PluginCommAPI.resizeLassoRect).toHaveBeenCalledWith(moved);
-});
-
-test.each([[[0]], [[200, 0]], [[]]])(
-  'never moves a selection of types %j',
-  async types => {
-    jest
-      .mocked(PluginCommAPI.getLassoElements)
-      .mockResolvedValue(ok(types.map(type => ({uuid: 'u', type}))));
-    await expect(insertAndMove('x = 4', spot, target)).rejects.toThrow(
-      'not selected',
-    );
-    expect(PluginCommAPI.resizeLassoRect).not.toHaveBeenCalled();
-  },
-);
-
-test.each([
-  [['3', '-3'], 'x', 'x = 3 or x = -3'],
-  [['2^(1/2)'], 'x', 'x = √2'],
-  [['(1/6)*pi+2*n*pi'], 'x', 'x = (1/6)·π+2n·π'],
-  [['2+3*x^2'], null, '= 2+3x^2'],
-  [['No solution'], 'x', 'No solution'],
-])('formats %j', (results, variable, expected) => {
-  const text = formatAnswer({input: '', results, variable});
-  expect(text).toBe(expected);
-  expect(writeText(text, 60).width).toBeGreaterThan(0);
+  test('does not write on another page', async () => {
+    jest.mocked(PluginCommAPI.getCurrentPageNum).mockResolvedValue(ok(3));
+    await expect(insertStrokes(equation, target)).rejects.toThrow('page');
+    expect(PluginFileAPI.insertElements).not.toHaveBeenCalled();
+  });
 });

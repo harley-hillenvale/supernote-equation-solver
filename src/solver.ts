@@ -100,12 +100,17 @@ function solveEquation(tree: readonly unknown[]): Solution {
   const equation = nerdamer(input) as unknown as {
     solveFor(name: string): unknown;
   };
-  const roots = splitRoots(String(equation.solveFor(variable)))
+  const candidates = splitRoots(String(equation.solveFor(variable)));
+  if (candidates.length === 0) {
+    // Not the same as having no solution: x^x=3 has one, for example.
+    throw new CannotSolve('No solution was found, but there may be one.');
+  }
+  const roots = candidates
     .filter(root => !/\bi\b/.test(root))
-    .filter(root => isRoot(`(${left})-(${right})`, variable, root));
+    .filter(root => isRoot([left, right], variable, root));
   return {
     input,
-    results: roots.length > 0 ? roots : ['No real solution found'],
+    results: roots.length > 0 ? roots : ['No real solution'],
     variable,
   };
 }
@@ -130,24 +135,29 @@ function splitRoots(set: string): string[] {
 }
 
 /** Puts a root back into the equation, as solvers can return ones that don't fit. */
-function isRoot(difference: string, variable: string, root: string): boolean {
-  try {
-    // n stands for any whole number in periodic solutions.
-    const value = toNumber(root.replace(/\bn\b/g, '(1)'));
-    const rest = toNumber(substitute(difference, variable, String(value)));
-    return Math.abs(rest) < 1e-6 * Math.max(1, Math.abs(value));
-  } catch {
-    return false; // For example a division by zero.
-  }
+function isRoot(sides: string[], variable: string, root: string): boolean {
+  // n stands for any whole number in periodic solutions.
+  const value = toNumber(root.replace(/\bn\b/g, '(1)'));
+  const [left, right] = sides.map(side => toNumber(side, variable, value));
+  const size = Math.max(1, Math.abs(value), Math.abs(left), Math.abs(right));
+  return Math.abs(left - right) < 1e-6 * size;
 }
 
-/** The value of an expression without unknowns, or NaN if it is not a real number. */
-function toNumber(expression: string): number {
-  const [top, bottom = '1'] = nerdamer(expression)
-    .evaluate()
-    .toString()
-    .split('/');
-  return Number(top) / Number(bottom);
+/**
+ * The value of an expression, or NaN if it is not a real number. This does not use
+ * nerdamer's evaluate(), whose exact arithmetic fails on input such as 1.8255^1.8255.
+ */
+export function toNumber(
+  expression: string,
+  variable?: string,
+  value?: number,
+): number {
+  const parsed = nerdamer(expression) as unknown as {
+    buildFunction(names: string[]): (...values: number[]) => number;
+  };
+  return variable === undefined
+    ? Number(parsed.buildFunction([])())
+    : Number(parsed.buildFunction([variable])(value!));
 }
 
 function substitute(expression: string, variable: string, value: string) {

@@ -21,10 +21,10 @@ data class Recognition(
 /**
  * Runs TexTeller 3.0 (8-bit ONNX) on pen strokes. Not thread-safe.
  *
- * ONNX Runtime optimizes a model each time it loads the downloaded files. With [prepared], this
- * loads the already optimized copies made by [prepare] instead.
+ * ONNX Runtime optimizes a model each time it loads the downloaded files, which takes 4 seconds on
+ * a Manta. With [prepared], this loads the already optimized copies made by [prepare] instead.
  */
-class MathRecognizer(modelDir: File, prepared: Boolean = false) : Closeable {
+class MathRecognizer(modelDir: File, prepared: Boolean = true) : Closeable {
   private val environment = OrtEnvironment.getEnvironment()
   private val decoder = TokenDecoder(File(modelDir, ModelFiles.TOKENIZER.name))
   private val encoderSession: OrtSession
@@ -144,10 +144,20 @@ class MathRecognizer(modelDir: File, prepared: Boolean = false) : Closeable {
           }
         }
 
-    fun isPrepared(modelDir: File) = MODELS.all { preparedFile(modelDir, it).exists() }
+    fun isPrepared(modelDir: File) =
+        File(modelDir, ModelFiles.TOKENIZER.name).exists() &&
+            MODELS.all { preparedFile(modelDir, it).exists() }
+
+    /** The downloaded models are not needed once the copies have proven to work. */
+    fun deleteOriginals(modelDir: File) = MODELS.forEach { File(modelDir, it.name).delete() }
 
     /** Saves optimized copies of the models, about as large as the originals. */
     fun prepare(modelDir: File) {
+      // Copies for another version of ONNX Runtime.
+      val current = MODELS.map { preparedFile(modelDir, it).name }
+      modelDir
+          .listFiles { file -> file.name.endsWith(".ort") && file.name !in current }
+          ?.forEach { it.delete() }
       for (model in MODELS) {
         val target = preparedFile(modelDir, model)
         if (target.exists()) continue

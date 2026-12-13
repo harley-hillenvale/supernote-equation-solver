@@ -3,12 +3,24 @@
 Lasso handwritten math in a Supernote note, recognize it and solve it on the device.
 See [the plan](ink_to_latex_equation_solver_mvp_plan.md).
 
-**Status:** Milestone 1. Recognition works on a Manta, at about 6 seconds for a short
-equation. This version tests ways of writing the answer into the note and of loading the model
-faster. It is not ready for everyday use.
+**Status:** first usable version, not released yet. Its main parts were tested on a Manta with
+Chauvet 3.32.46.
 
-Recognition runs on the Supernote. The only network use is a one-time download of the model
-(318 MB) from Hugging Face.
+It solves equations with one unknown, and works out arithmetic, derivatives, integrals, limits and
+sums. Always check that the equation was read correctly before you trust the answer.
+
+Your handwriting is read on the Supernote and never leaves it. The only network use is a one-time
+download of the recognition model (318 MB) from Hugging Face.
+
+## Use
+
+1. Lasso one equation in a note and tap **Solve**.
+2. The first time, tap **Download** to get the model.
+3. Check the equation. If it was misread, correct it and tap **Solve again**.
+4. Tap **Insert** to write the answer into the note with your pen.
+
+The first equation takes about 15 seconds. The next ones take about 6, as the model stays loaded
+for 5 minutes.
 
 ## Build
 
@@ -28,8 +40,6 @@ The package is written to `build/outputs/EquationSolver.snplg`.
 
 1. Copy the `.snplg` file to the `MyStyle` folder on the Supernote.
 2. Open Settings > Apps > Plugins > Add Plugin and choose it.
-3. In a note, lasso some handwriting, tap **Solve**, then **Solve and insert**. This
-   version writes the answer three times, to compare the results, so use an empty test note.
 
 Keep `react-native` at 0.79.2 (the plugin host's version), and don't change `pluginID` in
 `PluginConfig.json`, or the Supernote will treat it as a different plugin.

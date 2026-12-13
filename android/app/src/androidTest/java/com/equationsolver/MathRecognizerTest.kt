@@ -26,7 +26,7 @@ class MathRecognizerTest {
 
     val results = JSONArray()
     val input = JSONArray(samples.readText())
-    MathRecognizer(File(files, "model")).use { recognizer ->
+    MathRecognizer(File(files, "model"), prepared = false).use { recognizer ->
       for (i in 0 until input.length()) {
         val sample = input.getJSONObject(i)
         val strokes = sample.getJSONArray("strokes")

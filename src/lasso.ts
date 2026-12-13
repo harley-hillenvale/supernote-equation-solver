@@ -1,17 +1,10 @@
-import {
-  Element,
-  PluginCommAPI,
-  PluginFileAPI,
-  type Point,
-  type Rect,
-} from 'sn-plugin-lib';
+import {Element, PluginCommAPI, PluginFileAPI, type Point} from 'sn-plugin-lib';
 import {ensurePermission, FILE_READ} from './permissions';
 
 export interface LassoCapture {
   notePath: string;
   page: number;
   pageSize: {width: number; height: number};
-  rect: Rect;
   strokes: Point[][];
   /** The layer and pen of the first selected stroke, so an answer can match them. */
   layer: number;
@@ -60,10 +53,6 @@ export async function captureLasso(): Promise<LassoCapture> {
     await PluginFileAPI.getPageSize(notePath, page),
     'Reading the page size',
   );
-  const rect = unwrap<Rect>(
-    await PluginCommAPI.getLassoRect(),
-    'Reading the selection area',
-  );
   const elements = unwrap<Element[]>(
     await PluginCommAPI.getLassoElements(),
     'Reading the selection',
@@ -90,7 +79,7 @@ export async function captureLasso(): Promise<LassoCapture> {
         strokes.push(await element.stroke.points.getRange(0, count));
       }
     }
-    return {notePath, page, pageSize, rect, strokes, layer, pen};
+    return {notePath, page, pageSize, strokes, layer, pen};
   } finally {
     // Point data lives in a native cache until it is released.
     elements.forEach(element => PluginCommAPI.recycleElement(element.uuid));

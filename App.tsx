@@ -1,46 +1,113 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import {PluginManager} from 'sn-plugin-lib';
-import {seconds, solveAndInsert, testLoading} from './src/deviceTest';
+import type {Answer} from './src/answer';
+import {insertStrokes, placeAnswer} from './src/insert';
 import {captureLasso, type LassoCapture} from './src/lasso';
-import {ensurePermission, INTERNET} from './src/permissions';
-import {modelDir, nativeRecognizer} from './src/recognizer';
+import {MathView} from './src/MathView';
+import {
+  deleteModel,
+  downloadModel,
+  loadModel,
+  modelIsMissing,
+} from './src/model';
+import {ensurePermission, FILE_WRITE} from './src/permissions';
+import {flatten, nativeRecognizer, simplifyLatex} from './src/recognizer';
 
-const PROGRESS_INTERVAL_MS = 5000; // E-ink: redraw rarely.
+type Screen =
+  | {name: 'working'; text: string}
+  | {name: 'needsModel'}
+  | {name: 'failed'; text: string; modelFailed?: boolean}
+  | {
+      name: 'solved';
+      latex: string;
+      answer: Answer | null;
+      problem: string | null;
+    };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-// Milestone 1 test screen: can it solve and write the answer, and how fast does it load?
 function App(): React.JSX.Element {
-  const [capture, setCapture] = useState<LassoCapture | null>(null);
-  const [captureError, setCaptureError] = useState<string | null>(null);
-  const [modelState, setModelState] = useState('');
-  const [lines, setLines] = useState<string[]>([]);
-  const [progress, setProgress] = useState<string | null>(null);
-  const [testing, setTesting] = useState(false);
-  const busy = useRef(false);
+  const [screen, setScreen] = useState<Screen>({
+    name: 'working',
+    text: 'Reading the selection…',
+  });
+  const [input, setInput] = useState('');
+  const capture = useRef<LassoCapture | null>(null);
+  // Goes up with every new task, so that results of an earlier one are ignored.
+  const task = useRef(0);
 
-  const open = useCallback(async () => {
-    if (busy.current) {
+  const start = useCallback(
+    async (work: (show: (screen: Screen) => void) => Promise<void>) => {
+      const id = ++task.current;
+      const show = (next: Screen) => {
+        if (id === task.current) {
+          setScreen(next);
+        }
+      };
+      try {
+        await work(show);
+      } catch (e) {
+        show({name: 'failed', text: message(e)});
+      }
+    },
+    [],
+  );
+
+  const read = useCallback(async (show: (screen: Screen) => void) => {
+    const {strokes} = capture.current!;
+    const working = (text: string) => show({name: 'working', text});
+    working('Reading your equation…');
+    try {
+      await loadModel(working);
+    } catch (e) {
+      show({
+        name: 'failed',
+        text: `The recognition model could not be loaded. ${message(e)}`,
+        modelFailed: true,
+      });
       return;
     }
-    busy.current = true;
-    setCapture(null);
-    setCaptureError(null);
-    setLines([]);
-    try {
-      setCapture(await captureLasso());
-    } catch (e) {
-      setCaptureError(message(e));
-    } finally {
-      busy.current = false;
+    const reading = nativeRecognizer().recognize(flatten(strokes));
+    // Starting the solver takes seconds and blocks this thread, so use the wait for it.
+    const starting = afterRedraw().then(() => solveLatex('x+1=2'));
+    const [{latex: raw, complete}] = await Promise.all([reading, starting]);
+    if (!complete) {
+      throw new Error(
+        'This is too long to read. Select one equation at a time.',
+      );
     }
-    // Not awaited before the buttons work: loading runs while the user looks at the screen.
-    preloadModel(setModelState).catch(e => setModelState(message(e)));
+    const latex = simplifyLatex(raw);
+    setInput(latex);
+    show({name: 'solved', latex, ...solveLatex(latex)});
   }, []);
 
+  const open = useCallback(
+    () =>
+      start(async show => {
+        show({name: 'working', text: 'Reading the selection…'});
+        capture.current = await captureLasso();
+        if (capture.current.strokes.length === 0) {
+          throw new Error('There is no handwriting in the selection.');
+        }
+        if (await modelIsMissing()) {
+          show({name: 'needsModel'});
+        } else {
+          await read(show);
+        }
+      }),
+    [start, read],
+  );
+
   useEffect(() => {
-    // The view may stay mounted between uses, so also reload on each press.
+    // The view may stay mounted between uses, so also start again on each press.
     const subscription = PluginManager.registerButtonListener({
       onButtonPress: open,
     });
@@ -48,121 +115,169 @@ function App(): React.JSX.Element {
     return () => subscription.remove();
   }, [open]);
 
-  const run = async (
-    test: (report: (line: string) => void) => Promise<void>,
-  ) => {
-    if (busy.current) {
-      return;
-    }
-    busy.current = true;
-    setTesting(true);
-    setLines([]);
-    const report = (line: string) => setLines(previous => [...previous, line]);
-    try {
-      await downloadModel(setProgress);
-      await test(report);
-    } catch (e) {
-      report(`Stopped: ${message(e)}`);
-    } finally {
-      setProgress(null);
-      setTesting(false);
-      busy.current = false;
-    }
-  };
+  const download = () =>
+    start(async show => {
+      await downloadModel(text => show({name: 'working', text}));
+      await read(show);
+    });
+
+  const replaceModel = () =>
+    start(async () => {
+      await deleteModel();
+      await download();
+    });
+
+  const solveAgain = () =>
+    setScreen({name: 'solved', latex: input, ...solveLatex(input)});
+
+  const insert = (answer: Answer) =>
+    start(async show => {
+      show({name: 'working', text: 'Writing the answer…'});
+      await ensurePermission(
+        FILE_WRITE,
+        'Equation Solver needs this to write the answer into your note.',
+      );
+      const target = capture.current!;
+      await insertStrokes(placeAnswer(answer, target), target);
+      await close();
+    });
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Equation Solver: device test 2</Text>
-      <Text style={styles.text}>
-        {captureError ?? (capture ? describe(capture) : 'Reading selection…')}
-        {modelState && `\n${modelState}`}
-      </Text>
-      <View style={styles.buttons}>
-        <Button
-          label="Solve and insert"
-          disabled={testing || !capture?.strokes.length}
-          onPress={() => run(report => solveAndInsert(capture!, report))}
-        />
-        <Button
-          label="Loading test"
-          disabled={testing}
-          onPress={() => run(testLoading)}
-        />
-        <Button label="Close" onPress={() => PluginManager.closePluginView()} />
-      </View>
-      {testing && <Text style={styles.text}>Working…</Text>}
-      {progress && <Text style={styles.text}>{progress}</Text>}
-      <ScrollView>
-        <Text style={styles.text}>{lines.join('\n')}</Text>
+      <Text style={styles.title}>Equation Solver</Text>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
+        {renderScreen()}
       </ScrollView>
     </View>
   );
-}
 
-/** Starts loading as soon as the screen opens, so there is less to wait for later. */
-async function preloadModel(show: (text: string) => void) {
-  const recognizer = nativeRecognizer();
-  const dir = await modelDir();
-  const {ready, loaded, prepared} = await recognizer.modelStatus(dir);
-  if (!ready) {
-    show('Model: not downloaded yet (318 MB, from Hugging Face)');
-  } else if (loaded) {
-    show('Model: still loaded from last time');
-  } else {
-    show('Model: loading…');
-    const ms = await recognizer.load(dir);
-    show(
-      `Model: loaded in ${seconds(ms)}${prepared ? ' (optimized copy)' : ''}`,
-    );
+  function renderScreen() {
+    switch (screen.name) {
+      case 'working':
+        return (
+          <>
+            <Text style={styles.text}>{screen.text}</Text>
+            <View style={styles.buttons}>
+              <Button label="Close" onPress={close} />
+            </View>
+          </>
+        );
+      case 'needsModel':
+        return (
+          <>
+            <Text style={styles.text}>
+              To read handwriting, Equation Solver needs a recognition model.
+              This is a one-time download of 318 MB from Hugging Face, so use
+              Wi-Fi.{'\n\n'}
+              Your handwriting is read on this device and is never sent
+              anywhere.
+            </Text>
+            <View style={styles.buttons}>
+              <Button label="Download" onPress={download} />
+              <Button label="Close" onPress={close} />
+            </View>
+          </>
+        );
+      case 'failed':
+        return (
+          <>
+            <Text style={styles.text}>{screen.text}</Text>
+            <View style={styles.buttons}>
+              <Button label="Try again" onPress={open} />
+              {screen.modelFailed && (
+                <Button label="Download it again" onPress={replaceModel} />
+              )}
+              <Button label="Close" onPress={close} />
+            </View>
+          </>
+        );
+      case 'solved': {
+        const {latex, answer, problem} = screen;
+        const edited = input !== latex;
+        return (
+          <>
+            <Text style={styles.label}>Equation</Text>
+            <MathView latex={latex} />
+            <Text style={styles.label}>
+              Not what you wrote? Correct it here (LaTeX):
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={input}
+              onChangeText={setInput}
+              onSubmitEditing={solveAgain}
+              autoCapitalize="none"
+              autoCorrect={false}
+              cursorColor="#000000"
+            />
+            {!edited && (
+              <>
+                <Text style={styles.label}>Answer</Text>
+                {answer?.lines.map(line => (
+                  <MathView key={line} latex={line} />
+                ))}
+                {answer?.decimals && (
+                  <Text style={styles.text}>≈ {answer.decimals}</Text>
+                )}
+                {answer?.note && <Text style={styles.text}>{answer.note}</Text>}
+                {problem && <Text style={styles.text}>{problem}</Text>}
+              </>
+            )}
+            <View style={styles.buttons}>
+              {edited ? (
+                <Button label="Solve again" onPress={solveAgain} />
+              ) : (
+                answer && (
+                  <Button label="Insert" onPress={() => insert(answer)} />
+                )
+              )}
+              <Button label="Close" onPress={close} />
+            </View>
+          </>
+        );
+      }
+    }
   }
 }
 
-async function downloadModel(show: (text: string | null) => void) {
-  const recognizer = nativeRecognizer();
-  const dir = await modelDir();
-  if ((await recognizer.modelStatus(dir)).ready) {
-    return;
-  }
-  await ensurePermission(
-    INTERNET,
-    'Equation Solver needs this once, to download the recognition model.',
-  );
-  const showProgress = async () => {
-    const {downloadedBytes, totalBytes} = await recognizer.modelStatus(dir);
-    const percent = Math.floor((100 * downloadedBytes) / totalBytes);
-    show(`Downloading the model: ${percent}%. Keep this screen open.`);
-  };
-  await showProgress();
-  const timer = setInterval(
-    () => showProgress().catch(() => {}),
-    PROGRESS_INTERVAL_MS,
-  );
+const close = () => PluginManager.closePluginView();
+
+const afterRedraw = () =>
+  new Promise<void>(resolve => setTimeout(resolve, 100));
+
+function solveLatex(latex: string): {
+  answer: Answer | null;
+  problem: string | null;
+} {
+  // Not imported at the top, because starting these takes seconds.
+  const {solve, CannotSolve} =
+    require('./src/solver') as typeof import('./src/solver');
+  const {describeAnswer} =
+    require('./src/answer') as typeof import('./src/answer');
   try {
-    await recognizer.downloadModel(dir);
-  } finally {
-    clearInterval(timer);
-    show(null);
+    return {answer: describeAnswer(solve(latex), latex), problem: null};
+  } catch (e) {
+    return {
+      answer: null,
+      problem:
+        e instanceof CannotSolve
+          ? e.message
+          : 'This could not be solved. Check that it was read correctly.',
+    };
   }
-}
-
-function describe({strokes, page, pageSize, rect}: LassoCapture): string {
-  const points = strokes.reduce((total, stroke) => total + stroke.length, 0);
-  return [
-    `Strokes: ${strokes.length}, points: ${points}`,
-    `Selection: ${rect.left}, ${rect.top} to ${rect.right}, ${rect.bottom}`,
-    `Page: ${page} (${pageSize.width} × ${pageSize.height})`,
-  ].join('\n');
 }
 
 function Button(props: {
   label: string;
-  disabled?: boolean;
   onPress: () => void;
 }): React.JSX.Element {
   return (
     <Pressable
-      style={[styles.button, props.disabled && styles.disabled]}
-      disabled={props.disabled}
+      accessibilityRole="button"
+      style={styles.button}
       onPress={props.onPress}>
       <Text style={styles.text}>{props.label}</Text>
     </Pressable>
@@ -171,10 +286,20 @@ function Button(props: {
 
 const styles = StyleSheet.create({
   container: {flex: 1, backgroundColor: '#ffffff', padding: 40, gap: 24},
+  scroll: {flex: 1},
+  content: {gap: 20},
   title: {fontSize: 28, fontWeight: '700', color: '#000000'},
+  label: {fontSize: 16, color: '#000000', marginTop: 8},
   text: {fontSize: 20, lineHeight: 32, color: '#000000'},
-  buttons: {flexDirection: 'row', gap: 24},
-  disabled: {borderColor: '#999999'},
+  input: {
+    borderWidth: 2,
+    borderColor: '#000000',
+    fontSize: 20,
+    paddingHorizontal: 16,
+    minHeight: 56,
+    color: '#000000',
+  },
+  buttons: {flexDirection: 'row', gap: 24, marginTop: 16},
   button: {
     minHeight: 48,
     minWidth: 120,

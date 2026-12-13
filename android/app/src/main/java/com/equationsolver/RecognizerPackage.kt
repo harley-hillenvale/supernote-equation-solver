@@ -1,14 +1,15 @@
 package com.equationsolver
 
-import android.app.ActivityManager
-import android.content.Context
+import android.content.ComponentCallbacks
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
+import android.util.Base64
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
@@ -17,8 +18,8 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableArray
-import com.facebook.react.bridge.WritableMap
 import com.facebook.react.uimanager.ViewManager
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.ceil
@@ -32,12 +33,16 @@ class RecognizerPackage : ReactPackage {
 }
 
 class RecognizerModule(private val context: ReactApplicationContext) :
-    ReactContextBaseJavaModule(context) {
+    ReactContextBaseJavaModule(context), ComponentCallbacks {
   // One worker: the recognizer is not thread-safe, and the model must only be loaded once.
   private val worker = Executors.newSingleThreadExecutor()
   @Volatile private var recognizer: MathRecognizer? = null
   private val timer = Handler(Looper.getMainLooper())
   private val releaseWhenIdle = Runnable { worker.execute { release() } }
+
+  init {
+    context.applicationContext.registerComponentCallbacks(this)
+  }
 
   override fun getName() = "EquationRecognizer"
 
@@ -48,7 +53,7 @@ class RecognizerModule(private val context: ReactApplicationContext) :
       val folder = File(dir)
       promise.resolve(
           Arguments.createMap().apply {
-            putBoolean("ready", ModelFiles.isComplete(folder))
+            putBoolean("downloaded", ModelFiles.isComplete(folder))
             putBoolean("loaded", recognizer != null)
             putBoolean("prepared", MathRecognizer.isPrepared(folder))
             putDouble("downloadedBytes", ModelFiles.downloadedBytes(folder).toDouble())
@@ -67,28 +72,36 @@ class RecognizerModule(private val context: ReactApplicationContext) :
       }
 
   /**
-   * Loads the model if needed and returns the time it took in milliseconds. It stays loaded after
-   * the screen closes, until it has not been used for [IDLE_MS].
+   * Loads the prepared model if needed. It stays loaded after the screen closes, until it has not
+   * been used for [IDLE_MS] or Android runs low on memory.
    */
   @ReactMethod
   fun load(dir: String, promise: Promise) =
       run("LOAD", promise) {
-        val started = SystemClock.elapsedRealtime()
         val folder = File(dir)
         if (recognizer == null) {
-          recognizer = MathRecognizer(folder, prepared = MathRecognizer.isPrepared(folder))
+          recognizer = MathRecognizer(folder)
+          MathRecognizer.deleteOriginals(folder)
         }
         keepLoaded()
-        (SystemClock.elapsedRealtime() - started).toDouble()
+        null
       }
 
-  /** Makes later loads faster, see [MathRecognizer.prepare]. Returns the time in milliseconds. */
+  /** Makes later loads faster, see [MathRecognizer.prepare]. */
   @ReactMethod
   fun prepare(dir: String, promise: Promise) =
       run("PREPARE", promise) {
-        val started = SystemClock.elapsedRealtime()
+        release() // Both at once would need twice the memory.
         MathRecognizer.prepare(File(dir))
-        (SystemClock.elapsedRealtime() - started).toDouble()
+        null
+      }
+
+  @ReactMethod
+  fun deleteModel(dir: String, promise: Promise) =
+      run("DELETE", promise) {
+        release()
+        File(dir).deleteRecursively()
+        null
       }
 
   /** Takes strokes as arrays of x0, y0, x1, y1, ... */
@@ -96,57 +109,65 @@ class RecognizerModule(private val context: ReactApplicationContext) :
   fun recognize(strokes: ReadableArray, promise: Promise) =
       run("RECOGNIZE", promise) {
         val model = recognizer ?: throw IllegalStateException("The model is not loaded.")
-        val points =
-            (0 until strokes.size()).map { i ->
-              val stroke = strokes.getArray(i)!!
-              FloatArray(stroke.size()) { stroke.getDouble(it).toFloat() }
-            }
-        val result = model.recognize(points)
+        val result = model.recognize(readStrokes(strokes))
         keepLoaded()
         Arguments.createMap().apply {
           putString("latex", result.latex)
           putInt("tokens", result.tokens)
           putBoolean("complete", result.complete)
-          putDouble("encodeMs", result.encodeMs.toDouble())
-          putDouble("decodeMs", result.decodeMs.toDouble())
         }
       }
 
+  /**
+   * Draws pen strokes, given as arrays of x0, y0, x1, y1, ..., and returns them as a PNG data URI
+   * that an Image can show.
+   */
   @ReactMethod
-  fun unload(promise: Promise) =
-      run("UNLOAD", promise) {
-        release()
-        null
-      }
-
-  /** Draws one line of text to a PNG with a clear background, and returns its size in pixels. */
-  @ReactMethod
-  fun renderText(text: String, textSize: Double, path: String, promise: Promise) =
-      run("RENDER", promise) {
+  fun drawStrokes(
+      strokes: ReadableArray,
+      width: Double,
+      height: Double,
+      lineWidth: Double,
+      promise: Promise
+  ) =
+      run("DRAW", promise) {
         val paint =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
               color = Color.BLACK
-              this.textSize = textSize.toFloat()
+              style = Paint.Style.STROKE
+              strokeWidth = lineWidth.toFloat()
+              strokeCap = Paint.Cap.ROUND
+              strokeJoin = Paint.Join.ROUND
             }
-        val metrics = paint.fontMetrics
-        val width = ceil(paint.measureText(text)).toInt()
-        val height = ceil(metrics.descent - metrics.ascent).toInt()
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap =
+            Bitmap.createBitmap(
+                ceil(width).toInt().coerceIn(1, MAX_IMAGE),
+                ceil(height).toInt().coerceIn(1, MAX_IMAGE),
+                Bitmap.Config.ARGB_8888)
         try {
-          Canvas(bitmap).drawText(text, 0f, -metrics.ascent, paint)
-          File(path).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+          val canvas = Canvas(bitmap)
+          canvas.drawColor(Color.WHITE)
+          for (points in readStrokes(strokes)) {
+            val path = Path()
+            path.moveTo(points[0], points[1])
+            for (i in 2 until points.size step 2) path.lineTo(points[i], points[i + 1])
+            canvas.drawPath(path, paint)
+          }
+          val png = ByteArrayOutputStream()
+          bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)
+          "data:image/png;base64," + Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP)
         } finally {
           bitmap.recycle()
         }
-        Arguments.createMap().apply {
-          putInt("width", width)
-          putInt("height", height)
-        }
       }
 
-  @ReactMethod fun memory(promise: Promise) = run("MEMORY", promise) { readMemory() }
+  @Deprecated("Deprecated in Java")
+  override fun onLowMemory() = worker.execute { release() }
+
+  override fun onConfigurationChanged(configuration: Configuration) {}
 
   override fun invalidate() {
+    context.applicationContext.unregisterComponentCallbacks(this)
     timer.removeCallbacks(releaseWhenIdle)
     worker.execute { release() }
     worker.shutdown()
@@ -173,25 +194,14 @@ class RecognizerModule(private val context: ReactApplicationContext) :
     }
   }
 
-  private fun readMemory(): WritableMap {
-    val system = ActivityManager.MemoryInfo()
-    (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(system)
-    // VmRSS is what this process uses now, VmHWM the most it has ever used, both in kB.
-    val process =
-        File("/proc/self/status").readLines().associate {
-          it.substringBefore(':') to it.substringAfter(':').trim()
-        }
-    fun mb(field: String) = (process[field]?.substringBefore(' ')?.toDoubleOrNull() ?: 0.0) / 1024
-    return Arguments.createMap().apply {
-      putDouble("processMb", mb("VmRSS"))
-      putDouble("processPeakMb", mb("VmHWM"))
-      putDouble("freeMb", system.availMem / 1048576.0)
-      putDouble("totalMb", system.totalMem / 1048576.0)
-      putBoolean("low", system.lowMemory)
-    }
-  }
+  private fun readStrokes(strokes: ReadableArray): List<FloatArray> =
+      (0 until strokes.size()).map { i ->
+        val stroke = strokes.getArray(i)!!
+        FloatArray(stroke.size()) { stroke.getDouble(it).toFloat() }
+      }
 
   private companion object {
     const val IDLE_MS = 5 * 60 * 1000L
+    const val MAX_IMAGE = 4096
   }
 }

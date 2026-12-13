@@ -2,31 +2,21 @@ import {NativeModules} from 'react-native';
 import {PluginManager, type Point} from 'sn-plugin-lib';
 
 /** One stroke as x0, y0, x1, y1, ... */
-export type FlatStroke = number[];
+type FlatStroke = number[];
 
-export interface Recognition {
+interface Recognition {
   latex: string;
-  tokens: number;
   /** False if the output was cut off at the token limit. */
   complete: boolean;
-  encodeMs: number;
-  decodeMs: number;
 }
 
-export interface Memory {
-  processMb: number;
-  processPeakMb: number;
-  freeMb: number;
-  totalMb: number;
-  low: boolean;
-}
-
-export interface ModelStatus {
-  ready: boolean;
+interface ModelStatus {
+  /** True if every file is there, but the model still has to be prepared. */
+  downloaded: boolean;
+  /** True if the model is ready to be loaded. */
+  prepared: boolean;
   /** True if it is still in memory, so loading takes no time. */
   loaded: boolean;
-  /** True if an optimized copy exists, which loads faster. */
-  prepared: boolean;
   downloadedBytes: number;
   totalBytes: number;
 }
@@ -34,16 +24,16 @@ export interface ModelStatus {
 interface NativeRecognizer {
   modelStatus(dir: string): Promise<ModelStatus>;
   downloadModel(dir: string): Promise<null>;
-  load(dir: string): Promise<number>;
-  prepare(dir: string): Promise<number>;
+  prepare(dir: string): Promise<null>;
+  deleteModel(dir: string): Promise<null>;
+  load(dir: string): Promise<null>;
   recognize(strokes: FlatStroke[]): Promise<Recognition>;
-  unload(): Promise<null>;
-  memory(): Promise<Memory>;
-  renderText(
-    text: string,
-    textSize: number,
-    path: string,
-  ): Promise<{width: number; height: number}>;
+  drawStrokes(
+    strokes: FlatStroke[],
+    width: number,
+    height: number,
+    lineWidth: number,
+  ): Promise<string>;
 }
 
 export function nativeRecognizer(): NativeRecognizer {
@@ -54,19 +44,23 @@ export function nativeRecognizer(): NativeRecognizer {
   return module;
 }
 
-export async function modelDir(): Promise<string> {
-  return `${await pluginDir()}/texteller`;
-}
-
 /** The plugin's own folder needs no file permission. */
-export async function pluginDir(): Promise<string> {
+export async function modelDir(): Promise<string> {
   const dir = await PluginManager.getPluginDirPath();
   if (!dir) {
     throw new Error('The plugin folder is not available.');
   }
-  return dir.replace(/\/+$/, '');
+  return `${dir.replace(/\/+$/, '')}/texteller`;
 }
 
 export function flatten(strokes: Point[][]): FlatStroke[] {
   return strokes.map(stroke => stroke.flatMap(({x, y}) => [x, y]));
+}
+
+/** Drops braces that only make the LaTeX harder to edit: {x^{2}}-9 becomes x^2-9. */
+export function simplifyLatex(latex: string): string {
+  return latex
+    .replace(/([\^_])\{([A-Za-z0-9])\}/g, '$1$2')
+    .replace(/(^|[-+=(])\{([^{}]*)\}(?![\^_])/g, '$1$2')
+    .trim();
 }

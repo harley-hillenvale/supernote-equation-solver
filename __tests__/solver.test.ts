@@ -11,7 +11,7 @@ test.each([
   ['3y-6=0', ['2']],
   ['x^2-2=0', ['2^(1/2)', '-2^(1/2)']],
   ['\\frac{x^2-1}{x-1}=0', ['-1']],
-  ['\\cos(x)=2', ['No real solution found']],
+  ['\\cos(x)=2', ['No real solution']],
   ['x+2=5', ['3']],
 ])('solves %s', (latex, expected) => {
   expect(solve(latex).results.sort()).toEqual([...expected].sort());
@@ -39,6 +39,16 @@ test.each([
   expect(solve(latex).results).toEqual([expected]);
 });
 
+test.each([
+  ['x^x=3', [1.825455]],
+  ['2^x=x+3', [-2.8625, 2.444908]],
+  ['\\cos(x)=x', [0.739085]],
+])('solves %s numerically', (latex, expected) => {
+  const roots = solve(latex).results.map(Number);
+  expect(roots).toHaveLength(expected.length);
+  roots.forEach((root, i) => expect(root).toBeCloseTo(expected[i], 5));
+});
+
 test('adds the constant to an indefinite integral', () => {
   expect(solve('\\int x^2 \\, dx').results).toEqual(['(1/3)*x^3+C']);
 });
@@ -57,12 +67,14 @@ test('gives every solution of a periodic equation', () => {
 test.each([
   ['2x+3=2x+5', 'No solution'],
   ['x=x', 'Always true'],
-  ['x^2+1=0', 'No real solution found'],
-  ['\\sqrt{x}=-1', 'No real solution found'],
+  ['x^2+1=0', 'No real solution'],
 ])('reports the outcome of %s', (latex, expected) => {
   expect(solve(latex).results).toEqual([expected]);
 });
 
-test.each(['x+y=3', '', '2+', 'x\\pm 2', 'a=b=c'])('refuses %p', latex => {
-  expect(() => solve(latex)).toThrow(CannotSolve);
-});
+test.each(['x+y=3', '\\sqrt{x}=-1', '', '2+', 'x\\pm 2', 'a=b=c'])(
+  'refuses %p',
+  latex => {
+    expect(() => solve(latex)).toThrow(CannotSolve);
+  },
+);
