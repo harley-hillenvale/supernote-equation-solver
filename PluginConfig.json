@@ -1,0 +1,15 @@
+{
+  "name": "Equation Solver",
+  "pluginKey": "EquationSolver",
+  "pluginID": "i3zwgv88qp8kb0os",
+  "iconPath": "assets/icon.png",
+  "desc": "Solve handwritten equations on Supernote",
+  "versionCode": "1",
+  "versionName": "0.0.1",
+  "jsMainPath": "index",
+  "uses-permissions": [
+    "plugin.permission.FILE:READ",
+    "plugin.permission.FILE:WRITE",
+    "plugin.permission.INTERNET"
+  ]
+}
