@@ -729,7 +729,7 @@ function Build-AndroidApk {
 
         # 构建前先停止所有残留 Gradle Daemon，防止僵死 Daemon 积累耗尽资源导致卡死
         Write-ColorOutput 'Stopping stale Gradle daemons before build...' 'Yellow'
-        & cmd.exe /c 'gradlew.bat --stop' 2>&1 | ForEach-Object { Write-Host $_ }
+        & cmd.exe /c '.\gradlew.bat --stop' 2>&1 | ForEach-Object { Write-Host $_ }
 
         # Execute gradle build - use custom buildCustomApkDebug task
         $gradlewPath = Join-Path $androidDir 'gradlew.bat'
@@ -762,7 +762,7 @@ function Build-AndroidApk {
             # 使用 System.Diagnostics.Process 直接启动，解决 Start-Process -PassThru
             # 在部分 PowerShell/Windows 环境下 ExitCode 读取不可靠（返回 $null）的已知缺陷。
             # UseShellExecute=false + 不重定向输出 → 子进程继承父进程控制台句柄，Gradle 日志实时显示
-            $psi = New-Object System.Diagnostics.ProcessStartInfo('cmd.exe', '/c gradlew.bat buildCustomApkDebug')
+            $psi = New-Object System.Diagnostics.ProcessStartInfo('cmd.exe', '/c .\gradlew.bat buildCustomApkDebug')
             $psi.UseShellExecute = $false
             $psi.WorkingDirectory = $androidDir
             $p = [System.Diagnostics.Process]::Start($psi)
@@ -1249,7 +1249,7 @@ function Main {
     $bundleSuccess = Build-ReactNativeBundle -ProjectRoot $projectRoot -ProjectName $projectName -OutputDir $buildGeneratedDir
     if (-not $bundleSuccess) {
         Write-ColorOutput 'React Native bundling failed, script terminated' 'Red'
-        return
+        exit 1
     }
     
     # Step 3: Check if PluginConfig.json file exists in root directory
@@ -1300,9 +1300,11 @@ function Main {
         if ($buildSuccess) {
             Write-ColorOutput '=== Step 11: Copy APK and update nativeCodePackage ===' 'Blue'
             $apkCopied = Copy-ApkAndUpdateConfig -ProjectRoot $projectRoot -BuildGeneratedDir $buildGeneratedDir -BuildGeneratedConfigFile $buildGeneratedConfigFile
-            if (-not $apkCopied) { Write-ColorOutput 'Failed to copy APK or update configuration' 'Red' }
+            if (-not $apkCopied) { Write-ColorOutput 'Failed to copy APK or update configuration' 'Red'; exit 1 }
         } else {
-            Write-ColorOutput 'Gradle build failed, skipping APK copy and configuration update' 'Red'
+            # Without its native code the plugin would install but not work, so don't package it.
+            Write-ColorOutput 'Gradle build failed, no package was created' 'Red'
+            exit 1
         }
 
         # Step 12: Parse Autolinking source PackageList.java, filter and merge

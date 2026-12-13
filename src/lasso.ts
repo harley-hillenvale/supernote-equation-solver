@@ -2,12 +2,10 @@ import {
   Element,
   PluginCommAPI,
   PluginFileAPI,
-  PluginManager,
   type Point,
   type Rect,
 } from 'sn-plugin-lib';
-
-const FILE_READ = 'plugin.permission.FILE:READ';
+import {ensurePermission, FILE_READ} from './permissions';
 
 export interface LassoCapture {
   notePath: string;
@@ -32,23 +30,12 @@ function unwrap<T>(response: unknown, action: string): T {
   return r.result;
 }
 
-async function ensureReadPermission(): Promise<void> {
-  if ((await PluginManager.hasPermission(FILE_READ)) === 1) {
-    return;
-  }
-  // 1 = allowed this time, 2 = always allowed.
-  const answer = await PluginManager.requestPermission(
+/** Reads the lassoed handwriting. Points are page pixels, in writing order. */
+export async function captureLasso(): Promise<LassoCapture> {
+  await ensurePermission(
     FILE_READ,
     'Equation Solver needs this to read the handwriting you select.',
   );
-  if (answer !== 1 && answer !== 2) {
-    throw new Error('Permission to read the selection was not granted.');
-  }
-}
-
-/** Reads the lassoed handwriting. Points are page pixels, in writing order. */
-export async function captureLasso(): Promise<LassoCapture> {
-  await ensureReadPermission();
 
   const notePath = unwrap<string>(
     await PluginCommAPI.getCurrentFilePath(),
