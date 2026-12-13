@@ -2,6 +2,12 @@ package com.equationsolver
 
 import android.app.ActivityManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
@@ -15,6 +21,7 @@ import com.facebook.react.bridge.WritableMap
 import com.facebook.react.uimanager.ViewManager
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.ceil
 
 class RecognizerPackage : ReactPackage {
   override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> =
@@ -28,7 +35,9 @@ class RecognizerModule(private val context: ReactApplicationContext) :
     ReactContextBaseJavaModule(context) {
   // One worker: the recognizer is not thread-safe, and the model must only be loaded once.
   private val worker = Executors.newSingleThreadExecutor()
-  private var recognizer: MathRecognizer? = null
+  @Volatile private var recognizer: MathRecognizer? = null
+  private val timer = Handler(Looper.getMainLooper())
+  private val releaseWhenIdle = Runnable { worker.execute { release() } }
 
   override fun getName() = "EquationRecognizer"
 
@@ -40,6 +49,8 @@ class RecognizerModule(private val context: ReactApplicationContext) :
       promise.resolve(
           Arguments.createMap().apply {
             putBoolean("ready", ModelFiles.isComplete(folder))
+            putBoolean("loaded", recognizer != null)
+            putBoolean("prepared", MathRecognizer.isPrepared(folder))
             putDouble("downloadedBytes", ModelFiles.downloadedBytes(folder).toDouble())
             putDouble("totalBytes", ModelFiles.totalBytes.toDouble())
           })
@@ -55,12 +66,28 @@ class RecognizerModule(private val context: ReactApplicationContext) :
         null
       }
 
-  /** Loads the model if needed and returns the time it took in milliseconds. */
+  /**
+   * Loads the model if needed and returns the time it took in milliseconds. It stays loaded after
+   * the screen closes, until it has not been used for [IDLE_MS].
+   */
   @ReactMethod
   fun load(dir: String, promise: Promise) =
       run("LOAD", promise) {
         val started = SystemClock.elapsedRealtime()
-        if (recognizer == null) recognizer = MathRecognizer(File(dir))
+        val folder = File(dir)
+        if (recognizer == null) {
+          recognizer = MathRecognizer(folder, prepared = MathRecognizer.isPrepared(folder))
+        }
+        keepLoaded()
+        (SystemClock.elapsedRealtime() - started).toDouble()
+      }
+
+  /** Makes later loads faster, see [MathRecognizer.prepare]. Returns the time in milliseconds. */
+  @ReactMethod
+  fun prepare(dir: String, promise: Promise) =
+      run("PREPARE", promise) {
+        val started = SystemClock.elapsedRealtime()
+        MathRecognizer.prepare(File(dir))
         (SystemClock.elapsedRealtime() - started).toDouble()
       }
 
@@ -75,6 +102,7 @@ class RecognizerModule(private val context: ReactApplicationContext) :
               FloatArray(stroke.size()) { stroke.getDouble(it).toFloat() }
             }
         val result = model.recognize(points)
+        keepLoaded()
         Arguments.createMap().apply {
           putString("latex", result.latex)
           putInt("tokens", result.tokens)
@@ -91,12 +119,43 @@ class RecognizerModule(private val context: ReactApplicationContext) :
         null
       }
 
+  /** Draws one line of text to a PNG with a clear background, and returns its size in pixels. */
+  @ReactMethod
+  fun renderText(text: String, textSize: Double, path: String, promise: Promise) =
+      run("RENDER", promise) {
+        val paint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+              color = Color.BLACK
+              this.textSize = textSize.toFloat()
+            }
+        val metrics = paint.fontMetrics
+        val width = ceil(paint.measureText(text)).toInt()
+        val height = ceil(metrics.descent - metrics.ascent).toInt()
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+          Canvas(bitmap).drawText(text, 0f, -metrics.ascent, paint)
+          File(path).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally {
+          bitmap.recycle()
+        }
+        Arguments.createMap().apply {
+          putInt("width", width)
+          putInt("height", height)
+        }
+      }
+
   @ReactMethod fun memory(promise: Promise) = run("MEMORY", promise) { readMemory() }
 
   override fun invalidate() {
+    timer.removeCallbacks(releaseWhenIdle)
     worker.execute { release() }
     worker.shutdown()
     super.invalidate()
+  }
+
+  private fun keepLoaded() {
+    timer.removeCallbacks(releaseWhenIdle)
+    timer.postDelayed(releaseWhenIdle, IDLE_MS)
   }
 
   private fun release() {
@@ -130,5 +189,9 @@ class RecognizerModule(private val context: ReactApplicationContext) :
       putDouble("totalMb", system.totalMem / 1048576.0)
       putBoolean("low", system.lowMemory)
     }
+  }
+
+  private companion object {
+    const val IDLE_MS = 5 * 60 * 1000L
   }
 }

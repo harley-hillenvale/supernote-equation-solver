@@ -13,10 +13,19 @@ export interface LassoCapture {
   pageSize: {width: number; height: number};
   rect: Rect;
   strokes: Point[][];
+  /** The layer and pen of the first selected stroke, so an answer can match them. */
+  layer: number;
+  pen: Pen;
+}
+
+export interface Pen {
+  type: number;
+  color: number;
+  thickness: number;
 }
 
 /** Returns the result of an SDK call, or throws with the SDK's error message. */
-function unwrap<T>(response: unknown, action: string): T {
+export function unwrap<T>(response: unknown, action: string): T {
   const r = response as {
     success?: boolean;
     result?: T;
@@ -24,7 +33,9 @@ function unwrap<T>(response: unknown, action: string): T {
   } | null;
   if (!r?.success || r.result == null) {
     throw new Error(
-      `${action} failed: ${r?.error?.message ?? 'no details'} (${r?.error?.code ?? '?'})`,
+      `${action} failed: ${r?.error?.message ?? 'no details'} (${
+        r?.error?.code ?? '?'
+      })`,
     );
   }
   return r.result;
@@ -60,16 +71,26 @@ export async function captureLasso(): Promise<LassoCapture> {
 
   try {
     const strokes: Point[][] = [];
+    let layer = 0;
+    let pen: Pen = {type: 10, color: 0, thickness: 400};
     for (const element of elements) {
       if (element.type !== Element.TYPE_STROKE || !element.stroke) {
         continue;
       }
       const count = await element.stroke.points.size();
       if (count > 0) {
+        if (strokes.length === 0) {
+          layer = Math.max(0, element.layerNum);
+          pen = {
+            type: element.stroke.penType,
+            color: element.stroke.penColor,
+            thickness: element.thickness,
+          };
+        }
         strokes.push(await element.stroke.points.getRange(0, count));
       }
     }
-    return {notePath, page, pageSize, rect, strokes};
+    return {notePath, page, pageSize, rect, strokes, layer, pen};
   } finally {
     // Point data lives in a native cache until it is released.
     elements.forEach(element => PluginCommAPI.recycleElement(element.uuid));

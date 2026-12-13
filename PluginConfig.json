@@ -4,8 +4,8 @@
   "pluginID": "i3zwgv88qp8kb0os",
   "iconPath": "assets/icon.png",
   "desc": "Solve handwritten equations on Supernote",
-  "versionCode": "2",
-  "versionName": "0.0.2",
+  "versionCode": "3",
+  "versionName": "0.0.3",
   "jsMainPath": "index",
   "uses-permissions": [
     "plugin.permission.FILE:READ",

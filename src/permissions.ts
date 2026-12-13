@@ -1,6 +1,7 @@
 import {PluginManager} from 'sn-plugin-lib';
 
 export const FILE_READ = 'plugin.permission.FILE:READ';
+export const FILE_WRITE = 'plugin.permission.FILE:WRITE';
 export const INTERNET = 'plugin.permission.INTERNET';
 
 /** Asks for a permission unless it is already granted. Throws if it is refused. */

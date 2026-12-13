@@ -1,6 +1,6 @@
 {
   "name": "EquationSolver",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "scripts": {
     "android": "react-native run-android",
@@ -11,6 +11,8 @@
     "build:plugin": "powershell -NoProfile -ExecutionPolicy Bypass -File buildPlugin.ps1"
   },
   "dependencies": {
+    "@cortex-js/compute-engine": "0.173.0",
+    "nerdamer": "2.1.0",
     "react": "19.0.0",
     "react-native": "0.79.2",
     "sn-plugin-lib": "0.2.5"

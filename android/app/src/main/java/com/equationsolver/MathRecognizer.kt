@@ -18,21 +18,28 @@ data class Recognition(
     val decodeMs: Long,
 )
 
-/** Runs TexTeller 3.0 (8-bit ONNX) on pen strokes. Not thread-safe. */
-class MathRecognizer(modelDir: File, threads: Int = 4) : Closeable {
+/**
+ * Runs TexTeller 3.0 (8-bit ONNX) on pen strokes. Not thread-safe.
+ *
+ * ONNX Runtime optimizes a model each time it loads the downloaded files. With [prepared], this
+ * loads the already optimized copies made by [prepare] instead.
+ */
+class MathRecognizer(modelDir: File, prepared: Boolean = false) : Closeable {
   private val environment = OrtEnvironment.getEnvironment()
   private val decoder = TokenDecoder(File(modelDir, ModelFiles.TOKENIZER.name))
   private val encoderSession: OrtSession
   private val decoderSession: OrtSession
 
   init {
-    OrtSession.SessionOptions().use { options ->
-      options.setIntraOpNumThreads(threads)
-      encoderSession =
-          environment.createSession(File(modelDir, ModelFiles.ENCODER.name).path, options)
+    sessionOptions().use { options ->
+      if (prepared) options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
+      fun open(file: ModelFile) =
+          environment.createSession(
+              (if (prepared) preparedFile(modelDir, file) else File(modelDir, file.name)).path,
+              options)
+      encoderSession = open(ModelFiles.ENCODER)
       try {
-        decoderSession =
-            environment.createSession(File(modelDir, ModelFiles.DECODER.name).path, options)
+        decoderSession = open(ModelFiles.DECODER)
       } catch (e: Throwable) {
         encoderSession.close()
         throw e
@@ -123,16 +130,45 @@ class MathRecognizer(modelDir: File, threads: Int = 4) : Closeable {
     decoderSession.close()
   }
 
-  private companion object {
-    const val START = 0
-    const val END = 2
-    const val HEADS = 16
-    const val HEAD_SIZE = 64
-    val CACHE_NAMES =
+  companion object {
+    private const val START = 0
+    private const val END = 2
+    private const val HEADS = 16
+    private const val HEAD_SIZE = 64
+    private const val THREADS = 4
+    private val MODELS = listOf(ModelFiles.ENCODER, ModelFiles.DECODER)
+    private val CACHE_NAMES =
         (0 until 12).flatMap { layer ->
           listOf("decoder", "encoder").flatMap { side ->
             listOf("key", "value").map { "$layer.$side.$it" }
           }
         }
+
+    fun isPrepared(modelDir: File) = MODELS.all { preparedFile(modelDir, it).exists() }
+
+    /** Saves optimized copies of the models, about as large as the originals. */
+    fun prepare(modelDir: File) {
+      for (model in MODELS) {
+        val target = preparedFile(modelDir, model)
+        if (target.exists()) continue
+        // Renamed when finished, so an interrupted copy is never loaded.
+        val unfinished = File(modelDir, "${target.name}.part")
+        sessionOptions().use { options ->
+          options.setOptimizedModelFilePath(unfinished.path)
+          options.addConfigEntry("session.save_model_format", "ORT")
+          OrtEnvironment.getEnvironment()
+              .createSession(File(modelDir, model.name).path, options)
+              .close()
+        }
+        check(unfinished.renameTo(target)) { "Could not save ${target.name}" }
+      }
+    }
+
+    // The copies only fit the ONNX Runtime version that made them.
+    private fun preparedFile(modelDir: File, model: ModelFile) =
+        File(modelDir, "${model.name}.${OrtEnvironment.getEnvironment().version}.ort")
+
+    private fun sessionOptions() =
+        OrtSession.SessionOptions().apply { setIntraOpNumThreads(THREADS) }
   }
 }
