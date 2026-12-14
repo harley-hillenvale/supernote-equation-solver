@@ -38,7 +38,7 @@ export function unwrap<T>(response: unknown, action: string): T {
 export async function captureLasso(): Promise<LassoCapture> {
   await ensurePermission(
     FILE_READ,
-    'Equation Solver needs this to read the handwriting you select.',
+    'SumInk needs this to read the handwriting you select.',
   );
 
   const notePath = unwrap<string>(

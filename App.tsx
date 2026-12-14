@@ -141,7 +141,7 @@ function App(): React.JSX.Element {
       try {
         await ensurePermission(
           FILE_WRITE,
-          'Equation Solver needs this to write the answer into your note.',
+          'SumInk needs this to write the answer into your note.',
         );
         await insertAnswer(solved.answer!, capture.current!);
       } catch (e) {
@@ -153,7 +153,7 @@ function App(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Equation Solver</Text>
+      <Text style={styles.title}>SumInk</Text>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
@@ -178,7 +178,7 @@ function App(): React.JSX.Element {
         return (
           <>
             <Text style={styles.text}>
-              To read handwriting, Equation Solver needs a recognition model.
+              To read handwriting, SumInk needs a recognition model.
               This is a one-time download of 318 MB from GitHub, so use Wi-Fi.
               {'\n\n'}
               Your handwriting is read on this device and is never sent

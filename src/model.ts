@@ -17,7 +17,7 @@ export async function downloadModel(
   const dir = await modelDir();
   await ensurePermission(
     INTERNET,
-    'Equation Solver needs this once, to download the recognition model.',
+    'SumInk needs this once, to download the recognition model.',
   );
   const showProgress = async () => {
     const {downloadedBytes, totalBytes} = await recognizer.modelStatus(dir);

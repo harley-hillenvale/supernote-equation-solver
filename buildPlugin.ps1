@@ -1360,9 +1360,11 @@ function Main {
     }
     
     # Rename to .snplg file
-    $snplgFileName = "$($packageInfo.Name).snplg"
+    # Named after the plugin's display name. The package.json name is the internal plugin key.
+    $displayName = (Get-Content (Join-Path $projectRoot 'PluginConfig.json') -Raw | ConvertFrom-Json).name
+    $snplgFileName = "$displayName.snplg"
     $finalSnplgPath = Join-Path $buildOutputsDir $snplgFileName
-    $null = Rename-ToSnplgFile -ZipFilePath $tempZipPath -ProjectName $packageInfo.Name -OutputDir $buildOutputsDir
+    $null = Rename-ToSnplgFile -ZipFilePath $tempZipPath -ProjectName $displayName -OutputDir $buildOutputsDir
     if (Test-Path $finalSnplgPath) {
         Write-ColorOutput "Plugin package successfully generated: $finalSnplgPath" 'Green'
         

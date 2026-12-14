@@ -1,6 +1,6 @@
 # Third-party notices
 
-Equation Solver is MIT licensed (see [LICENSE](LICENSE)). It uses these projects, which keep their own licenses.
+SumInk is MIT licensed (see [LICENSE](LICENSE)). It uses these projects, which keep their own licenses.
 
 | Project | Used for | License |
 | --- | --- | --- |

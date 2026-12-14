@@ -731,9 +731,12 @@ main() {
 
     local outputs_dir
     outputs_dir="$(ensure_build_outputs_directory "$project_root")"
-    local zip_path="$outputs_dir/${PACKAGE_NAME}.zip"
+    # Named after the plugin's display name. The package.json name is the internal plugin key.
+    local display_name
+    display_name="$(sed -nE 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$root_cfg")"
+    local zip_path="$outputs_dir/${display_name}.zip"
     if new_zip_package "$gen_dir" "$zip_path"; then
-        rename_to_snplg_file "$zip_path" "$PACKAGE_NAME" >/dev/null
+        rename_to_snplg_file "$zip_path" "$display_name" >/dev/null
     fi
 
     write_color_output "Build process completed" "Blue"

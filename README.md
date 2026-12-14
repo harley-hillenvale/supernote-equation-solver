@@ -1,4 +1,4 @@
-# Equation Solver for Supernote
+# SumInk: handwritten equation solver for Supernote
 
 Lasso a handwritten equation, tap **Solve**, and insert the answer into your note as pen strokes.
 
@@ -34,7 +34,7 @@ equations in one person's handwriting, 38 were read correctly the first time.
 
 ## Install
 
-1. Download `EquationSolver.snplg` from the
+1. Download `SumInk.snplg` from the
    [releases page](https://github.com/harley-hillenvale/supernote-equation-solver/releases).
 2. Copy it to the `MyStyle` folder on your Supernote.
 3. On the Supernote, open **Settings > Apps > Plugins > Add Plugin** and choose it.
@@ -82,7 +82,7 @@ npm test
 npm run build:plugin
 ```
 
-The package is written to `build/outputs/EquationSolver.snplg`.
+The package is written to `build/outputs/SumInk.snplg`.
 
 * Keep `react-native` at 0.79.2, the version of Supernote's plugin host.
 * Keep `onnxruntime-android` at 1.28.0. Later versions include telemetry.
