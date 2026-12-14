@@ -5,7 +5,9 @@ Lasso a handwritten equation, tap **Solve**, and insert the answer into your not
 It's free, needs no account, and works without an internet connection after the first use. Your
 handwriting is read on the Supernote and never leaves it.
 
-<!-- Screenshots go here: the lasso, the answer, the finished note. -->
+| 1. Write and lasso | 2. Check the answer | 3. Insert it |
+| --- | --- | --- |
+| ![A handwritten equation, cos(x) = 1/2, in a note](docs/images/1-write.png) | ![The plugin shows the equation it read and both solutions](docs/images/2-solve.png) | ![The solutions are written below the equation in the same pen](docs/images/3-insert.png) |
 
 ## What it can solve
 
