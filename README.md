@@ -3,7 +3,7 @@
 Lasso a handwritten equation, tap **Solve**, and insert the answer into your note as pen strokes.
 
 It's free, needs no account, and works without an internet connection after the first use. Your
-handwriting is read on the Supernote and never leaves it.
+handwriting is read on the Supernote and never leaves it. See [Privacy and security](#privacy-and-security).
 
 | 1. Write and lasso | 2. Check the answer | 3. Insert it |
 | --- | --- | --- |
@@ -61,11 +61,6 @@ again within 5 minutes.
 * **Undo doesn't work for inserted answers**, because Supernote doesn't offer it to plugins. The
   answer stays selected, so you can delete or move it right away. The eraser works too.
 
-## Privacy
-
-The plugin only uses the internet to download the model, from this repository or, if that fails, from
-Hugging Face. It collects nothing.
-
 ## Something wrong?
 
 Please [open an issue](https://github.com/harley-hillenvale/supernote-equation-solver/issues) with
@@ -102,3 +97,30 @@ The package is written to `build/outputs/EquationSolver.snplg`.
 the [third-party notices](THIRD_PARTY_NOTICES.md).
 
 This is an independent project, not made or endorsed by Supernote.
+
+## Privacy and security
+
+**Your handwriting and notes never leave your Supernote through this plugin.** Reading and solving
+both happen on the device.
+
+* **Nothing is collected.** There is no account, no tracking and no advertising.
+* **Nothing is uploaded.** The plugin only goes online to download the recognition model, once, from
+  this repository or, if that fails, from Hugging Face. Like any website, they can see your IP
+  address when you download it. After that, the plugin works with Wi-Fi turned off.
+* **The download is checked.** The plugin only uses the model if it is exactly the expected file.
+* **Your notes are only used when you ask.** The plugin reads what you lassoed when you tap
+  **Solve**. When you tap **Insert**, it also looks at where there is writing on that page, to find
+  free space for the answer.
+
+The plugin asks for these permissions:
+
+| Permission | Why |
+| --- | --- |
+| Read files | To read the handwriting you select and find free space on the page |
+| Write files | To write the answer into your note |
+| Internet | To download the model |
+
+Answers become part of your note. If you sync or share the note, they go with it, as anything else
+you write does.
+
+The source code is public, so anyone can check all of this.
