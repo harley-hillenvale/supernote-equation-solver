@@ -12,4 +12,5 @@ Equation Solver is MIT licensed (see [LICENSE](LICENSE)). It uses these projects
 | [React Native](https://github.com/facebook/react-native) by Meta | App framework | MIT |
 | [sn-plugin-lib and sn-plugin-template](https://docs.supernote.com) by Supernote (Ratta) | Plugin SDK and project template | MIT |
 
-The model files are not part of this repository or the plugin package.
+The model files are not part of the source code or the plugin package. An unchanged copy of them is in
+the `texteller-3.0-8bit` release of this repository, with their license and notice.

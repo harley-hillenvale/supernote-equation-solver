@@ -179,8 +179,8 @@ function App(): React.JSX.Element {
           <>
             <Text style={styles.text}>
               To read handwriting, Equation Solver needs a recognition model.
-              This is a one-time download of 318 MB from Hugging Face, so use
-              Wi-Fi.{'\n\n'}
+              This is a one-time download of 318 MB from GitHub, so use Wi-Fi.
+              {'\n\n'}
               Your handwriting is read on this device and is never sent
               anywhere.
             </Text>

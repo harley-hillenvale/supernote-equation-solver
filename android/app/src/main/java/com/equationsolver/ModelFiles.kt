@@ -6,7 +6,15 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-class ModelFile(val name: String, val url: String, val size: Long, val sha256: String)
+/** `backup` is the folder of the original file, in case our own copy cannot be reached. */
+class ModelFile(val name: String, backup: String, val size: Long, val sha256: String) {
+  val urls = listOf("$COPY/$name", "$backup/$name")
+
+  private companion object {
+    const val COPY =
+        "https://github.com/harley-hillenvale/supernote-equation-solver/releases/download/texteller-3.0-8bit"
+  }
+}
 
 /** The recognition model: TexTeller 3.0 by OleehyO, 8-bit conversion by nfa04 (Apache-2.0). */
 object ModelFiles {
@@ -19,19 +27,19 @@ object ModelFiles {
   val ENCODER =
       ModelFile(
           "encoder.onnx",
-          "$MODEL/encoder.onnx",
+          MODEL,
           88_328_832,
           "8ea8a061533b7fd8fbb746b0bd9ddd8d26d324fe07647dcf9059ddd07c2d77c4")
   val DECODER =
       ModelFile(
           "decoder.onnx",
-          "$MODEL/decoder.onnx",
+          MODEL,
           229_045_973,
           "ba01e6781c1acf48781e838433c185e71feccae11f40d84ee2a46ecca7ec5ad9")
   val TOKENIZER =
       ModelFile(
           "tokenizer.json",
-          "$ORIGINAL/tokenizer.json",
+          ORIGINAL,
           1_044_328,
           "3fd70ac72edab8213b7dd13271b3c69b6c2252ab3e04f8045939dad0847309be")
   private val ALL = listOf(TOKENIZER, ENCODER, DECODER)
@@ -63,9 +71,22 @@ object ModelFiles {
 
   private fun partial(dir: File, file: ModelFile) = File(dir, "${file.name}.part")
 
+  /** Tries each address in turn. They have the same file, so a later one can continue it. */
   private fun fetch(file: ModelFile, part: File) {
+    var problem: IOException? = null
+    for (url in file.urls) {
+      try {
+        return fetch(url, file, part)
+      } catch (e: IOException) {
+        problem = e
+      }
+    }
+    throw problem!!
+  }
+
+  private fun fetch(url: String, file: ModelFile, part: File) {
     val have = part.length()
-    val connection = URL(file.url).openConnection() as HttpURLConnection
+    val connection = URL(url).openConnection() as HttpURLConnection
     try {
       connection.connectTimeout = 20_000
       connection.readTimeout = 30_000

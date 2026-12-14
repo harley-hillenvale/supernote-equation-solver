@@ -1,7 +1,6 @@
 # Equation Solver for Supernote
 
 Lasso handwritten math in a Supernote note, recognize it and solve it on the device.
-See [the plan](ink_to_latex_equation_solver_mvp_plan.md).
 
 **Status:** first usable version, not released yet. Its main parts were tested on a Manta with
 Chauvet 3.32.46.
@@ -10,7 +9,8 @@ It solves equations with one unknown, and works out arithmetic, derivatives, int
 sums. Always check that the equation was read correctly before you trust the answer.
 
 Your handwriting is read on the Supernote and never leaves it. The only network use is a one-time
-download of the recognition model (318 MB) from Hugging Face.
+download of the recognition model (318 MB) from this repository's releases, or from Hugging Face if
+that fails.
 
 ## Use
 
