@@ -12,7 +12,7 @@ class ModelFile(val name: String, backup: String, val size: Long, val sha256: St
 
   private companion object {
     const val COPY =
-        "https://github.com/harley-hillenvale/supernote-equation-solver/releases/download/texteller-3.0-8bit"
+        "https://github.com/harleypellowe/supernote-equation-solver/releases/download/texteller-3.0-8bit"
   }
 }
 

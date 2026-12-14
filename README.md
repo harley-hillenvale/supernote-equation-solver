@@ -32,14 +32,14 @@ equations in one person's handwriting, 38 were read correctly the first time.
 
 * A Supernote that supports plugins. It has only been tested on a **Manta** with Chauvet 3.32.46. If
   you try it on a Nomad or another model, please
-  [tell me how it went](https://github.com/harley-hillenvale/supernote-equation-solver/issues).
+  [tell me how it went](https://github.com/harleypellowe/supernote-equation-solver/issues).
 * Wi-Fi for a one-time download of 318 MB, and about 700 MB of free storage while it is set up. After
   that, the plugin takes about 350 MB.
 
 ## Install
 
 1. Download `SumInk.snplg` from the
-   [releases page](https://github.com/harley-hillenvale/supernote-equation-solver/releases).
+   [releases page](https://github.com/harleypellowe/supernote-equation-solver/releases).
 2. Copy it to the `MyStyle` folder on your Supernote.
 3. On the Supernote, open **Settings > Apps > Plugins > Add Plugin** and choose it.
 
@@ -69,7 +69,7 @@ again within 5 minutes.
 
 ## Something wrong?
 
-Please [open an issue](https://github.com/harley-hillenvale/supernote-equation-solver/issues) with
+Please [open an issue](https://github.com/harleypellowe/supernote-equation-solver/issues) with
 your Supernote model, what you wrote and what the plugin read. A screenshot helps, but issues are
 public, so check that it shows nothing private.
 
