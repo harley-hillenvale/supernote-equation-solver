@@ -6,6 +6,7 @@ import {
   type Point,
 } from 'sn-plugin-lib';
 import type {Answer} from './answer';
+import {boundsOf, typicalHeight} from './bounds';
 import {unwrap, type LassoCapture} from './lasso';
 import {drawLines, drawMath, type Drawing} from './mathLayout';
 
@@ -14,6 +15,9 @@ const MIN_DIGIT = 30;
 const MAX_DIGIT = 150;
 const CHECKS = 4;
 const CHECK_INTERVAL_MS = 300;
+// Less than the smallest gap between an equation and its answer.
+const SELECTION_MARGIN = 8;
+const REMOVE_LASSO = 2;
 
 /** The answer as pen strokes in page pixels: after the equation or below it. */
 export function placeAnswer(
@@ -64,19 +68,15 @@ export function placeAnswer(
   return moveTo(drawing, left, top);
 }
 
-/** Estimates how tall the user writes digits. Dashes are lower and brackets are taller. */
 export function digitHeight(strokes: Point[][]): number {
-  const heights = strokes
-    .map(stroke => {
-      const {top, bottom} = boundsOf([stroke]);
-      return bottom - top;
-    })
-    .sort((a, b) => a - b);
-  const typical = heights[Math.floor((heights.length - 1) * 0.8)];
-  return clamp(typical, MIN_DIGIT, MAX_DIGIT);
+  return clamp(typicalHeight(strokes), MIN_DIGIT, MAX_DIGIT);
 }
 
-/** Adds strokes to the note, with the pen and on the layer of the equation. */
+/**
+ * Adds strokes to the note, with the pen and on the layer of the equation, and
+ * selects them. Supernote cannot undo strokes added by a plugin, but selected
+ * ones can be deleted or moved right away.
+ */
 export async function insertStrokes(
   strokes: Point[][],
   target: LassoCapture,
@@ -119,6 +119,7 @@ export async function insertStrokes(
   // Elements can be skipped without an error, and the page reads as before for a moment.
   for (let check = 0; check < CHECKS; check++) {
     if ((await countStrokes(target)) >= before + strokes.length) {
+      await selectOnly(strokes, target);
       return;
     }
     await new Promise(resolve => setTimeout(resolve, CHECK_INTERVAL_MS));
@@ -126,6 +127,45 @@ export async function insertStrokes(
   throw new Error(
     'The answer may be incomplete. Please look at the note before trying again.',
   );
+}
+
+/** Selects the strokes, or nothing if that would also select something else. */
+async function selectOnly(
+  strokes: Point[][],
+  {pageSize}: LassoCapture,
+): Promise<void> {
+  // The answer is already in the note, so a failure here is not worth reporting.
+  try {
+    const {left, top, right, bottom} = boundsOf(strokes);
+    const lassoed = await PluginCommAPI.lassoElements({
+      left: Math.max(0, Math.floor(left) - SELECTION_MARGIN),
+      top: Math.max(0, Math.floor(top) - SELECTION_MARGIN),
+      right: Math.min(pageSize.width, Math.ceil(right) + SELECTION_MARGIN),
+      bottom: Math.min(pageSize.height, Math.ceil(bottom) + SELECTION_MARGIN),
+    });
+    if (!lassoed?.success) {
+      return;
+    }
+    if ((await countSelected()) !== strokes.length) {
+      await PluginCommAPI.setLassoBoxState(REMOVE_LASSO);
+    }
+  } catch (e) {
+    console.warn('Selecting the answer failed', e);
+  }
+}
+
+/** Returns the number of selected elements, or null if it cannot be read. */
+async function countSelected(): Promise<number | null> {
+  try {
+    const elements = unwrap<Element[]>(
+      await PluginCommAPI.getLassoElements(),
+      'Reading the selection',
+    );
+    recycle(elements);
+    return elements.length;
+  } catch {
+    return null;
+  }
 }
 
 async function createStroke(
@@ -176,17 +216,6 @@ function moveTo(drawing: Drawing, left: number, top: number): Point[][] {
   return drawing.strokes.map(stroke =>
     stroke.map(p => ({x: p.x + left, y: p.y + top})),
   );
-}
-
-function boundsOf(strokes: Point[][]) {
-  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const {x, y} of strokes.flat()) {
-    left = Math.min(left, x);
-    top = Math.min(top, y);
-    right = Math.max(right, x);
-    bottom = Math.max(bottom, y);
-  }
-  return {left, top, right, bottom};
 }
 
 function clamp(value: number, low: number, high: number): number {

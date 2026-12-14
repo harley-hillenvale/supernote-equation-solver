@@ -14,6 +14,9 @@ jest.mock('sn-plugin-lib', () => ({
     getCurrentFilePath: jest.fn(),
     getCurrentPageNum: jest.fn(),
     reloadFile: jest.fn(),
+    lassoElements: jest.fn(),
+    getLassoElements: jest.fn(),
+    setLassoBoxState: jest.fn(),
   },
   PluginFileAPI: {insertElements: jest.fn(), getElements: jest.fn()},
   PluginNoteAPI: {saveCurrentNote: jest.fn()},
@@ -137,6 +140,8 @@ describe('writing into the note', () => {
       page.push(...pending);
       return ok(true);
     });
+    comm.lassoElements.mockResolvedValue(ok(true));
+    comm.getLassoElements.mockImplementation(async () => ok([...pending]));
   });
 
   test('uses the pen and the layer of the equation', async () => {
@@ -156,12 +161,56 @@ describe('writing into the note', () => {
 
   test('says so if strokes were skipped', async () => {
     jest.mocked(PluginCommAPI.reloadFile).mockResolvedValue(ok(true));
-    await expect(insertStrokes(equation, target)).rejects.toThrow('incomplete');
+    await expect(insertStrokes(equation, target)).rejects.toThrow(
+      'incomplete',
+    );
   });
 
   test('does not write on another page', async () => {
     jest.mocked(PluginCommAPI.getCurrentPageNum).mockResolvedValue(ok(3));
-    await expect(insertStrokes(equation, target)).rejects.toThrow('page');
+    await expect(insertStrokes(equation, target)).rejects.toThrow(
+      'page',
+    );
     expect(PluginFileAPI.insertElements).not.toHaveBeenCalled();
+  });
+
+  test('selects the answer, so that it can be deleted right away', async () => {
+    await insertStrokes(equation, target);
+    expect(PluginCommAPI.lassoElements).toHaveBeenCalledWith({
+      left: 492,
+      top: 1392,
+      right: 628,
+      bottom: 1468,
+    });
+    expect(PluginCommAPI.setLassoBoxState).not.toHaveBeenCalled();
+  });
+
+  test('keeps the selection on the page', async () => {
+    await insertStrokes([line(2, 3, 1918, 2559)], target);
+    expect(PluginCommAPI.lassoElements).toHaveBeenCalledWith({
+      left: 0,
+      top: 0,
+      right: 1920,
+      bottom: 2560,
+    });
+  });
+
+  test.each([
+    ['other writing is in it', ok([{}, {}, {}, {uuid: 'old'}])],
+    ['it cannot be read', {success: false}],
+  ])('removes the selection if %s', async (_, selection) => {
+    jest
+      .mocked(PluginCommAPI.getLassoElements)
+      .mockResolvedValue(selection as any);
+    await insertStrokes(equation, target);
+    expect(PluginCommAPI.setLassoBoxState).toHaveBeenCalledWith(2);
+  });
+
+  test('does not report a failed selection', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation();
+    jest.mocked(PluginCommAPI.lassoElements).mockRejectedValue(new Error('x'));
+    await insertStrokes(equation, target);
+    expect(warn).toHaveBeenCalled();
+    expect(page).toHaveLength(4);
   });
 });

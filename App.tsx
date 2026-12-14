@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import {PluginManager} from 'sn-plugin-lib';
 import type {Answer} from './src/answer';
+import {dropInventedResult} from './src/equalsSign';
 import {insertStrokes, placeAnswer} from './src/insert';
 import {captureLasso, type LassoCapture} from './src/lasso';
 import {MathView} from './src/MathView';
@@ -84,7 +85,7 @@ function App(): React.JSX.Element {
         'This is too long to read. Select one equation at a time.',
       );
     }
-    const latex = simplifyLatex(raw);
+    const latex = dropInventedResult(simplifyLatex(raw), strokes);
     setInput(latex);
     show({name: 'solved', latex, ...solveLatex(latex)});
   }, []);
