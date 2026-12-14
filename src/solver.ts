@@ -263,8 +263,9 @@ export function convert(node: MathJsonExpression): string {
     case 'Multiply':
       return all().join('*');
     case 'InvisibleOperator':
-      // "2 1/2" is two and a half, not two times a half.
-      return all().join(isMixedNumber(args) ? '+' : '*');
+      return joinMixedNumbers(args)
+        .map(a => `(${convert(a)})`)
+        .join('*');
     case 'Divide':
     case 'Rational':
       return all().join('/');
@@ -329,13 +330,41 @@ function isIndefiniteIntegral(node: MathJsonExpression): boolean {
   );
 }
 
-function isMixedNumber(args: MathJsonExpression[]): boolean {
-  const [whole, fraction] = args;
-  return (
-    args.length === 2 &&
-    Number.isInteger(whole) &&
-    Array.isArray(fraction) &&
-    fraction[0] === 'Divide' &&
-    (fraction as unknown[]).slice(1).every(Number.isInteger)
-  );
+/**
+ * Joins mixed numbers among things that are written next to each other: "2 1/2 x" is two
+ * and a half times x. An improper fraction, as in "2 3/2", is a factor of its own.
+ */
+export function joinMixedNumbers(
+  args: MathJsonExpression[],
+): MathJsonExpression[] {
+  const joined: MathJsonExpression[] = [];
+  for (const arg of args) {
+    const previous = joined[joined.length - 1];
+    if (isWholeNumber(previous) && isProperFraction(arg)) {
+      joined[joined.length - 1] = ['Add', previous, arg];
+    } else if (
+      Array.isArray(previous) &&
+      previous[0] === 'Negate' &&
+      isWholeNumber(previous[1]) &&
+      isProperFraction(arg)
+    ) {
+      // -2 1/2 is -(2 + 1/2).
+      joined[joined.length - 1] = ['Negate', ['Add', previous[1], arg]];
+    } else {
+      joined.push(arg);
+    }
+  }
+  return joined;
+}
+
+function isWholeNumber(node: unknown): node is number {
+  return Number.isInteger(node) && (node as number) > 0;
+}
+
+function isProperFraction(node: MathJsonExpression): boolean {
+  if (!Array.isArray(node) || node[0] !== 'Divide') {
+    return false;
+  }
+  const [, top, bottom] = node as unknown[];
+  return isWholeNumber(top) && isWholeNumber(bottom) && top < bottom;
 }

@@ -4,6 +4,7 @@ import {drawMath} from './mathLayout';
 import {
   convert,
   isRoot,
+  joinMixedNumbers,
   parse,
   substitute,
   toNumber,
@@ -408,11 +409,9 @@ function polynomial(node: MathJsonExpression, variable: string): Polynomial {
     case 'Multiply':
       return args().reduce(multiply);
     case 'InvisibleOperator':
-      // The solver knows how to read mixed numbers, such as 2 1/2.
-      if (parts.length === 2 && parts.every(isNumber)) {
-        throw new NoSteps();
-      }
-      return args().reduce(multiply);
+      return joinMixedNumbers(parts)
+        .map(part => polynomial(part, variable))
+        .reduce(multiply);
     case 'Divide':
     case 'Rational': {
       const [p, q] = args();

@@ -27,6 +27,7 @@ test.each([
   ['\\frac{x+1}{3}=2', ['x+1=6']],
   ['\\frac{x}{2}+\\frac{x}{3}=5', ['5x=30']],
   ['0.5x+1=3', ['0.5x=2']],
+  ['2\\frac{1}{2}x=5', ['5x=10']],
   ['x^2+2x=x^2+4', ['2x=4']],
 ])('explains the linear equation %s', (latex, expected) => {
   expect(steps(latex)).toEqual(expected);
