@@ -27,7 +27,8 @@ equations in one person's handwriting, 38 were read correctly the first time.
 * A Supernote that supports plugins. It has only been tested on a **Manta** with Chauvet 3.32.46. If
   you try it on a Nomad or another model, please
   [tell me how it went](https://github.com/harley-hillenvale/supernote-equation-solver/issues).
-* About 400 MB of free storage, and Wi-Fi for a one-time download of 318 MB.
+* Wi-Fi for a one-time download of 318 MB, and about 700 MB of free storage while it is set up. After
+  that, the plugin takes about 350 MB.
 
 ## Install
 
