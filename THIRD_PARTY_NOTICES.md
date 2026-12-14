@@ -14,3 +14,6 @@ Equation Solver is MIT licensed (see [LICENSE](LICENSE)). It uses these projects
 
 The model files are not part of the source code or the plugin package. An unchanged copy of them is in
 the `texteller-3.0-8bit` release of this repository, with their license and notice.
+
+The full license texts of everything inside the plugin package are in `THIRD_PARTY_LICENSES.txt`, next to the
+package on the releases page.
