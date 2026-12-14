@@ -30,6 +30,9 @@ type Screen =
       name: 'solved';
       latex: string;
       answer: Answer | null;
+      /** LaTeX of what comes between the equation and the answer. Often empty. */
+      steps: string[];
+      showSteps?: boolean;
       problem: string | null;
       /** Equations that may have been meant instead. */
       suggestions: string[];
@@ -135,7 +138,7 @@ function App(): React.JSX.Element {
     setScreen({name: 'solved', latex, ...solveLatex(latex)});
   };
 
-  const insert = (solved: Screen & {name: 'solved'}) =>
+  const insert = (solved: Screen & {name: 'solved'}, answer: Answer) =>
     start(async show => {
       show({name: 'working', text: 'Writing the answer…'});
       try {
@@ -143,7 +146,7 @@ function App(): React.JSX.Element {
           FILE_WRITE,
           'SumInk needs this to write the answer into your note.',
         );
-        await insertAnswer(solved.answer!, capture.current!);
+        await insertAnswer(answer, capture.current!);
       } catch (e) {
         show({...solved, problem: message(e)});
         return;
@@ -178,8 +181,8 @@ function App(): React.JSX.Element {
         return (
           <>
             <Text style={styles.text}>
-              To read handwriting, SumInk needs a recognition model.
-              This is a one-time download of 318 MB from GitHub, so use Wi-Fi.
+              To read handwriting, SumInk needs a recognition model. This is a
+              one-time download of 318 MB from GitHub, so use Wi-Fi.
               {'\n\n'}
               Your handwriting is read on this device and is never sent
               anywhere.
@@ -204,7 +207,7 @@ function App(): React.JSX.Element {
           </>
         );
       case 'solved': {
-        const {latex, answer, problem, suggestions} = screen;
+        const {latex, answer, steps, showSteps, problem, suggestions} = screen;
         const edited = input !== latex;
         return (
           <>
@@ -224,6 +227,14 @@ function App(): React.JSX.Element {
             />
             {!edited && (
               <>
+                {showSteps && (
+                  <>
+                    <Text style={styles.label}>Steps</Text>
+                    {steps.map(step => (
+                      <MathView key={step} latex={step} />
+                    ))}
+                  </>
+                )}
                 <Text style={styles.label}>Answer</Text>
                 {answer?.lines.map(line => (
                   <MathView key={line} latex={line} />
@@ -260,7 +271,26 @@ function App(): React.JSX.Element {
                 <Button label="Solve again" onPress={() => solveAgain(input)} />
               ) : (
                 answer && (
-                  <Button label="Insert" onPress={() => insert(screen)} />
+                  <>
+                    <Button
+                      label={showSteps ? 'Insert answer' : 'Insert'}
+                      onPress={() => insert(screen, answer)}
+                    />
+                    {showSteps && (
+                      <Button
+                        label="Insert with steps"
+                        onPress={() => insert(screen, addSteps(answer, steps))}
+                      />
+                    )}
+                    {steps.length > 0 && (
+                      <Button
+                        label={showSteps ? 'Hide steps' : 'Show steps'}
+                        onPress={() =>
+                          setScreen({...screen, showSteps: !showSteps})
+                        }
+                      />
+                    )}
+                  </>
                 )
               )}
               <Button label="Close" onPress={close} />
@@ -279,6 +309,7 @@ const afterRedraw = () =>
 
 function solveLatex(latex: string): {
   answer: Answer | null;
+  steps: string[];
   problem: string | null;
   suggestions: string[];
 } {
@@ -287,17 +318,21 @@ function solveLatex(latex: string): {
     require('./src/solver') as typeof import('./src/solver');
   const {describeAnswer} =
     require('./src/answer') as typeof import('./src/answer');
+  const {explain} = require('./src/steps') as typeof import('./src/steps');
   const {suggestLetters} =
     require('./src/suggestions') as typeof import('./src/suggestions');
   try {
+    const solution = solve(latex);
     return {
-      answer: describeAnswer(solve(latex), latex),
+      answer: describeAnswer(solution, latex),
+      steps: explain(solution, latex),
       problem: null,
       suggestions: suggestLetters(latex),
     };
   } catch (e) {
     return {
       answer: null,
+      steps: [],
       suggestions: [],
       problem:
         e instanceof CannotSolve
@@ -305,6 +340,11 @@ function solveLatex(latex: string): {
           : 'This could not be solved. Check that it was read correctly.',
     };
   }
+}
+
+function addSteps(answer: Answer, steps: string[]): Answer {
+  const {withSteps} = require('./src/answer') as typeof import('./src/answer');
+  return withSteps(answer, steps);
 }
 
 function Button(props: {

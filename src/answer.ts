@@ -10,9 +10,14 @@ export interface Answer {
   note: string | null;
   /** True if it completes the written line, as in "12 × 7 =". */
   continues: boolean;
+  /** True if the lines follow from each other, rather than being separate solutions. */
+  stacked?: boolean;
 }
 
 const MAX_DIGITS = 15;
+
+/** Someone who writes 0.5 does not want 1/2 back. */
+export const wantsDecimals = (latex: string) => /\d\.\d/.test(latex);
 
 /** Turns a solution into the answer to write. `latex` is what was solved. */
 export function describeAnswer(
@@ -29,8 +34,7 @@ export function describeAnswer(
     };
   }
   const isEquation = variable !== null;
-  // Someone who writes 0.5 does not want 1/2 back.
-  const wantsDecimals = /\d\.\d/.test(latex);
+  const asDecimals = wantsDecimals(latex);
   const values = results.map(valueOf);
 
   const lines = results.map((result, i) => {
@@ -38,7 +42,7 @@ export function describeAnswer(
     if (/^-?\d+$/.test(result) && result.length > MAX_DIGITS) {
       return relation('\\approx') + shortenInteger(result);
     }
-    if (value !== null && (wantsDecimals || isNumerical(result))) {
+    if (value !== null && (asDecimals || isNumerical(result))) {
       const exact =
         Math.abs(Number(value.toPrecision(6)) - value) <=
         Math.abs(value) * 1e-12;
@@ -48,7 +52,7 @@ export function describeAnswer(
   });
 
   const addDecimals =
-    !wantsDecimals &&
+    !asDecimals &&
     !results.some(isNumerical) &&
     values.every(value => value !== null) &&
     values.some(value => !Number.isInteger(value));
@@ -69,13 +73,28 @@ export function describeAnswer(
   }
 
   function noteFor() {
-    if (isEquation && !wantsDecimals && results.some(isNumerical)) {
+    if (isEquation && !asDecimals && results.some(isNumerical)) {
       return 'Found numerically. There may be other solutions.';
     }
     return isEquation && results.some(result => /\bn\b/.test(result))
       ? 'n is any whole number.'
       : null;
   }
+}
+
+/** The steps and then the answer, to write below the equation. */
+export function withSteps(answer: Answer, steps: string[]): Answer {
+  const last = answer.lines.join('\\text{ or }');
+  return {
+    ...answer,
+    lines: [
+      ...steps,
+      // The answer to "12 × 7 =" has no sign of its own.
+      answer.continues && !/^(=|\\approx)/.test(last) ? `=${last}` : last,
+    ],
+    continues: false,
+    stacked: true,
+  };
 }
 
 /** True for a decimal number, which nerdamer gives when it has no exact result. */
@@ -109,7 +128,7 @@ function shortenInteger(integer: string): string {
   }}`;
 }
 
-function toLatex(result: string): string {
+export function toLatex(result: string): string {
   const constant = /\+C$/.test(result) ? '+C' : '';
   const expression = nerdamer(
     // Periodic solutions come out nested, such as -(-pi/2-2*n*pi)/2.

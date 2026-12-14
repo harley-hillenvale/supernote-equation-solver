@@ -79,8 +79,10 @@ function placeAtSize(
   }
 
   // Solutions go next to each other, or else below each other.
-  const drawings = [drawMath(answer.lines.join('\\text{ or }'), digit)];
-  if (answer.lines.length > 1) {
+  const drawings = answer.stacked
+    ? []
+    : [drawMath(answer.lines.join('\\text{ or }'), digit)];
+  if (answer.stacked || answer.lines.length > 1) {
     drawings.push(drawLines(answer.lines, digit));
   }
   const maxWidth = pageSize.width - 2 * margin;
@@ -185,7 +187,11 @@ export async function insertAnswer(
     recycle(existing);
   }
   if (!strokes) {
-    throw new Error('There is no free space for the answer on this page.');
+    throw new Error(
+      answer.stacked
+        ? 'There is no free space for the steps on this page. The answer alone may still fit.'
+        : 'There is no free space for the answer on this page.',
+    );
   }
 
   const elements: Element[] = [];

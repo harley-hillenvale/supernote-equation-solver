@@ -18,6 +18,10 @@ handwriting is read on the Supernote and never leaves it. See [Privacy and secur
 | Derivatives and integrals | `d/dx (x³ + 2x) =`, `∫ x² dx =`, with or without limits |
 | Limits and sums | `lim sin(x)/x`, `Σ n` from 1 to 10 |
 
+<a id="steps"></a>It can show and insert the **intermediate steps** for linear and quadratic equations,
+products such as `(x − 2)(x + 3) = 0`, and integrals with limits. For anything else, or if the answer
+follows directly, you only get the answer.
+
 It can't solve inequalities, matrices, or equations with more than one unknown, such as
 `y = 2x + 1`. Angles are in radians, and it only gives real solutions.
 
@@ -47,8 +51,10 @@ To update, install the new version over the old one.
 2. The first time, tap **Download** to get the model that reads handwriting.
 3. Check the equation. If it was misread, correct it and tap **Solve again**. Corrections use LaTeX,
    for example `x^2` for x² and `\frac{1}{2}` for ½.
-4. Tap **Insert**. The answer goes after the equation or in free space close to it, in the pen and
-   size you wrote with.
+4. To see how the answer was found, tap **Show steps**. The button is only there if SumInk can
+   [explain the answer](#steps).
+5. Tap **Insert**, or **Insert with steps**. The answer goes after the equation or in
+   free space close to it, in the pen and size you wrote with. Steps go below each other.
 
 The first equation takes about 15 seconds. The next ones take about 6, as long as you use the plugin
 again within 5 minutes.

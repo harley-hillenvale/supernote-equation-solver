@@ -11,6 +11,17 @@ export interface Solution {
   results: string[];
   /** The unknown that was solved for, if the input was an equation. */
   variable: string | null;
+  /** How the result was found, if it is an integral between limits with an exact result. */
+  integral?: DefiniteIntegral;
+}
+
+/** All in nerdamer's notation. */
+export interface DefiniteIntegral {
+  variable: string;
+  from: string;
+  to: string;
+  antiderivative: string;
+  result: string;
 }
 
 /** A problem with the math itself. The message is meant for the user. */
@@ -48,9 +59,13 @@ const FUNCTIONS: Record<string, string> = {
   Tanh: 'tanh',
 };
 
-export function solve(latex: string): Solution {
+export function parse(latex: string): MathJsonExpression | null {
   // People write "12 x 7 =" to ask for the answer.
-  const tree = syntax.parse(latex.trim().replace(/(\\[,;:! ]|\s|=)+$/, ''));
+  return syntax.parse(latex.trim().replace(/(\\[,;:! ]|\s|=)+$/, ''));
+}
+
+export function solve(latex: string): Solution {
+  const tree = parse(latex);
   if (tree === null || tree === 'Nothing') {
     throw new CannotSolve('There is nothing to solve.');
   }
@@ -59,7 +74,8 @@ export function solve(latex: string): Solution {
   }
   const input = convert(tree);
   // Not evaluated: that would turn exact results such as 2^(1/2) into decimals.
-  const result = exactIntegral(tree) ?? nerdamer(input).toString();
+  const integral = exactIntegral(tree);
+  const result = integral?.result ?? nerdamer(input).toString();
   if (/integrate|defint|limit|diff|sum\(/.test(result)) {
     throw new CannotSolve('This is beyond what the solver can do.');
   }
@@ -67,6 +83,7 @@ export function solve(latex: string): Solution {
     input,
     results: [isIndefiniteIntegral(tree) ? `${result}+C` : result],
     variable: null,
+    ...(integral && {integral}),
   };
 }
 
@@ -135,7 +152,11 @@ function splitRoots(set: string): string[] {
 }
 
 /** Puts a root back into the equation, as solvers can return ones that don't fit. */
-function isRoot(sides: string[], variable: string, root: string): boolean {
+export function isRoot(
+  sides: string[],
+  variable: string,
+  root: string,
+): boolean {
   // n stands for any whole number in periodic solutions.
   const value = toNumber(root.replace(/\bn\b/g, '(1)'));
   const [left, right] = sides.map(side => toNumber(side, variable, value));
@@ -160,7 +181,11 @@ export function toNumber(
     : Number(parsed.buildFunction([variable])(value!));
 }
 
-function substitute(expression: string, variable: string, value: string) {
+export function substitute(
+  expression: string,
+  variable: string,
+  value: string,
+) {
   return expression.replace(new RegExp(`\\b${variable}\\b`, 'g'), `(${value})`);
 }
 
@@ -168,7 +193,7 @@ function substitute(expression: string, variable: string, value: string) {
  * nerdamer only integrates between limits numerically. This gives 1/3 rather than
  * 0.333 when the antiderivative is known and agrees with that number.
  */
-function exactIntegral(tree: MathJsonExpression): string | null {
+function exactIntegral(tree: MathJsonExpression): DefiniteIntegral | null {
   if (
     !Array.isArray(tree) ||
     tree[0] !== 'Integrate' ||
@@ -180,12 +205,12 @@ function exactIntegral(tree: MathJsonExpression): string | null {
     const [variable, from, to] = range(
       tree[2] as unknown as MathJsonExpression,
     );
-    const integral = nerdamer(
+    const antiderivative = nerdamer(
       `integrate(${convert(tree[1] as MathJsonExpression)},${variable})`,
     ).toString();
     const exact = nerdamer(
-      `(${substitute(integral, variable, to)})-(${substitute(
-        integral,
+      `(${substitute(antiderivative, variable, to)})-(${substitute(
+        antiderivative,
         variable,
         from,
       )})`,
@@ -193,14 +218,14 @@ function exactIntegral(tree: MathJsonExpression): string | null {
     const numeric = toNumber(convert(tree));
     return Math.abs(toNumber(exact) - numeric) <
       1e-6 * Math.max(1, Math.abs(numeric))
-      ? exact
+      ? {variable, from, to, antiderivative, result: exact}
       : null;
   } catch {
     return null;
   }
 }
 
-function convert(node: MathJsonExpression): string {
+export function convert(node: MathJsonExpression): string {
   if (typeof node === 'number') {
     return String(node);
   }

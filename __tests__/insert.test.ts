@@ -116,6 +116,16 @@ describe('placing the answer', () => {
     }
   });
 
+  test('writes steps below each other', () => {
+    const lines = ['2x=8', 'x=4'];
+    const height = (stacked: boolean) => {
+      const {top, bottom} = bounds(place({...below, lines, stacked}));
+      return bottom - top;
+    };
+    expect(height(false)).toBeCloseTo(60);
+    expect(height(true)).toBeGreaterThan(120);
+  });
+
   describe('around other writing', () => {
     const under = line(480, 1530, 900, 1530);
 
