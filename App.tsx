@@ -10,7 +10,7 @@ import {
 import {PluginManager} from 'sn-plugin-lib';
 import type {Answer} from './src/answer';
 import {dropInventedResult} from './src/equalsSign';
-import {insertStrokes, placeAnswer} from './src/insert';
+import {insertAnswer} from './src/insert';
 import {captureLasso, type LassoCapture} from './src/lasso';
 import {MathView} from './src/MathView';
 import {
@@ -31,6 +31,8 @@ type Screen =
       latex: string;
       answer: Answer | null;
       problem: string | null;
+      /** Equations that may have been meant instead. */
+      suggestions: string[];
     };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -128,18 +130,24 @@ function App(): React.JSX.Element {
       await download();
     });
 
-  const solveAgain = () =>
-    setScreen({name: 'solved', latex: input, ...solveLatex(input)});
+  const solveAgain = (latex: string) => {
+    setInput(latex);
+    setScreen({name: 'solved', latex, ...solveLatex(latex)});
+  };
 
-  const insert = (answer: Answer) =>
+  const insert = (solved: Screen & {name: 'solved'}) =>
     start(async show => {
       show({name: 'working', text: 'Writing the answer…'});
-      await ensurePermission(
-        FILE_WRITE,
-        'Equation Solver needs this to write the answer into your note.',
-      );
-      const target = capture.current!;
-      await insertStrokes(placeAnswer(answer, target), target);
+      try {
+        await ensurePermission(
+          FILE_WRITE,
+          'Equation Solver needs this to write the answer into your note.',
+        );
+        await insertAnswer(solved.answer!, capture.current!);
+      } catch (e) {
+        show({...solved, problem: message(e)});
+        return;
+      }
       await close();
     });
 
@@ -196,7 +204,7 @@ function App(): React.JSX.Element {
           </>
         );
       case 'solved': {
-        const {latex, answer, problem} = screen;
+        const {latex, answer, problem, suggestions} = screen;
         const edited = input !== latex;
         return (
           <>
@@ -209,7 +217,7 @@ function App(): React.JSX.Element {
               style={styles.input}
               value={input}
               onChangeText={setInput}
-              onSubmitEditing={solveAgain}
+              onSubmitEditing={() => solveAgain(input)}
               autoCapitalize="none"
               autoCorrect={false}
               cursorColor="#000000"
@@ -225,14 +233,34 @@ function App(): React.JSX.Element {
                 )}
                 {answer?.note && <Text style={styles.text}>{answer.note}</Text>}
                 {problem && <Text style={styles.text}>{problem}</Text>}
+                {suggestions.length > 0 && (
+                  <>
+                    <Text style={styles.label}>
+                      There is no unknown in this equation. Did you write one of
+                      these?
+                    </Text>
+                    <View style={styles.buttons}>
+                      {suggestions.map(suggestion => (
+                        <Pressable
+                          key={suggestion}
+                          accessibilityRole="button"
+                          accessibilityLabel={suggestion}
+                          style={[styles.button, styles.mathButton]}
+                          onPress={() => solveAgain(suggestion)}>
+                          <MathView latex={suggestion} />
+                        </Pressable>
+                      ))}
+                    </View>
+                  </>
+                )}
               </>
             )}
             <View style={styles.buttons}>
               {edited ? (
-                <Button label="Solve again" onPress={solveAgain} />
+                <Button label="Solve again" onPress={() => solveAgain(input)} />
               ) : (
                 answer && (
-                  <Button label="Insert" onPress={() => insert(answer)} />
+                  <Button label="Insert" onPress={() => insert(screen)} />
                 )
               )}
               <Button label="Close" onPress={close} />
@@ -252,17 +280,25 @@ const afterRedraw = () =>
 function solveLatex(latex: string): {
   answer: Answer | null;
   problem: string | null;
+  suggestions: string[];
 } {
   // Not imported at the top, because starting these takes seconds.
   const {solve, CannotSolve} =
     require('./src/solver') as typeof import('./src/solver');
   const {describeAnswer} =
     require('./src/answer') as typeof import('./src/answer');
+  const {suggestLetters} =
+    require('./src/suggestions') as typeof import('./src/suggestions');
   try {
-    return {answer: describeAnswer(solve(latex), latex), problem: null};
+    return {
+      answer: describeAnswer(solve(latex), latex),
+      problem: null,
+      suggestions: suggestLetters(latex),
+    };
   } catch (e) {
     return {
       answer: null,
+      suggestions: [],
       problem:
         e instanceof CannotSolve
           ? e.message
@@ -300,7 +336,7 @@ const styles = StyleSheet.create({
     minHeight: 56,
     color: '#000000',
   },
-  buttons: {flexDirection: 'row', gap: 24, marginTop: 16},
+  buttons: {flexDirection: 'row', flexWrap: 'wrap', gap: 24, marginTop: 16},
   button: {
     minHeight: 48,
     minWidth: 120,
@@ -310,6 +346,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#000000',
   },
+  mathButton: {paddingVertical: 12},
 });
 
 export default App;

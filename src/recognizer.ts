@@ -57,9 +57,13 @@ export function flatten(strokes: Point[][]): FlatStroke[] {
   return strokes.map(stroke => stroke.flatMap(({x, y}) => [x, y]));
 }
 
-/** Drops braces that only make the LaTeX harder to edit: {x^{2}}-9 becomes x^2-9. */
+/**
+ * Drops braces that only make the LaTeX harder to edit: {x^{2}}-9 becomes x^2-9. A
+ * looped l is just an l.
+ */
 export function simplifyLatex(latex: string): string {
   return latex
+    .replace(/\\ell(?![a-zA-Z])/g, 'l')
     .replace(/([\^_])\{([A-Za-z0-9])\}/g, '$1$2')
     .replace(/(^|[-+=(])\{([^{}]*)\}(?![\^_])/g, '$1$2')
     .trim();

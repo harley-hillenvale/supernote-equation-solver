@@ -16,7 +16,8 @@ download of the recognition model (318 MB) from Hugging Face.
 
 1. Lasso one equation in a note and tap **Solve**.
 2. The first time, tap **Download** to get the model.
-3. Check the equation. If it was misread, correct it and tap **Solve again**.
+3. Check the equation. If it was misread, correct it and tap **Solve again**. Write z with a bar and
+   l with a loop or a hook, or they can be read as 2 and 1.
 4. Tap **Insert** to write the answer into the note with your pen. Undo does not work for it, so it stays selected: delete or move it right away, or use the eraser later.
 
 The first equation takes about 15 seconds. The next ones take about 6, as the model stays loaded
