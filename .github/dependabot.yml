@@ -1,0 +1,15 @@
+# Security updates only: version updates are turned off by the limit of 0.
+# The Supernote plugin host runs React Native 0.79.2, so React Native and its
+# own packages must stay at that version. Review this when the host moves on.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: react-native
+      - dependency-name: "@react-native/*"
+      - dependency-name: "@react-native-community/*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
